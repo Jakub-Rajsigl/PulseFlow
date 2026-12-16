@@ -1,0 +1,103 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply font-sans;
+  }
+}
+
+@keyframes fadeSlideUp {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes slideDown {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translate(0, 0) scale(1);
+  }
+  50% {
+    transform: translate(18px, -14px) scale(1.06);
+  }
+}
+
+@layer utilities {
+  .animate-page-enter {
+    animation: fadeSlideUp 0.36s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .animate-card-1 {
+    animation: fadeSlideUp 0.42s cubic-bezier(0.16, 1, 0.3, 1) 0.04s both;
+  }
+
+  .animate-card-2 {
+    animation: fadeSlideUp 0.42s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both;
+  }
+
+  .animate-card-3 {
+    animation: fadeSlideUp 0.42s cubic-bezier(0.16, 1, 0.3, 1) 0.16s both;
+  }
+
+  .animate-card-4 {
+    animation: fadeSlideUp 0.42s cubic-bezier(0.16, 1, 0.3, 1) 0.22s both;
+  }
+
+  .animate-slide-down {
+    animation: slideDown 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .animate-float-slow {
+    animation: floatSlow 14s ease-in-out infinite;
+  }
+
+  .glass-card {
+    @apply backdrop-blur-2xl bg-white/85 dark:bg-[#0d1324]/75 border border-slate-200/80 dark:border-white/[0.08] shadow-sm shadow-slate-200/60 dark:shadow-black/40 transition-all duration-300;
+  }
+
+  .glass-card-hover {
+    @apply glass-card hover:-translate-y-0.5 hover:shadow-xl hover:shadow-blue-500/10 hover:border-blue-400/40 dark:hover:border-sky-400/30;
+  }
+
+  .brand-gradient-text {
+    @apply bg-gradient-to-r from-blue-500 via-sky-400 to-cyan-400 bg-clip-text text-transparent;
+  }
+
+  .brand-gradient-btn {
+    @apply bg-gradient-to-r from-blue-600 via-sky-500 to-cyan-500 hover:from-blue-500 hover:via-sky-400 hover:to-cyan-400 text-white shadow-lg shadow-blue-500/25 active:scale-95 transition-all duration-200;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  @apply bg-slate-300/80 dark:bg-slate-700/80 rounded-full;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-slate-400 dark:bg-slate-600;
+}

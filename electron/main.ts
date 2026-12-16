@@ -1,0 +1,286 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, Tray } from 'electron';
+import fs from 'fs';
+import path from 'path';
+import { generateDailySummary } from './ai';
+import { AppSettings, Category, TrackerDatabase } from './database';
+import { LimitMonitor } from './limits';
+import { ActivityTracker } from './tracker';
+import { createAppIcon } from './trayIcon';
+
+let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let isQuitting = false;
+
+let db: TrackerDatabase;
+let limitMonitor: LimitMonitor;
+let tracker: ActivityTracker;
+
+const gotTheLock = app.requestSingleInstanceLock();
+if (!gotTheLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    showMainWindow();
+  });
+}
+
+function showMainWindow(): void {
+  if (!mainWindow) {
+    createWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function updateTrayMenu(): void {
+  if (!tray || !tracker) return;
+  const paused = tracker.getPaused();
+  tray.setImage(createAppIcon(32, paused));
+  tray.setToolTip(paused ? 'PulseFlow (Pozastaveno)' : 'PulseFlow (Aktivní)');
+
+  const contextMenu = Menu.buildFromTemplate([
+    {
+      label: 'Otevřít PulseFlow',
+      click: () => showMainWindow(),
+    },
+    {
+      label: paused ? 'Obnovit sledování' : 'Pozastavit sledování',
+      click: () => {
+        tracker.setPaused(!paused);
+        updateTrayMenu();
+      },
+    },
+    { type: 'separator' },
+    {
+      label: 'Ukončit',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+
+  tray.setContextMenu(contextMenu);
+}
+
+function createTray(): void {
+  tray = new Tray(createAppIcon(32, false));
+  tray.on('double-click', () => showMainWindow());
+  tray.on('click', () => {
+    if (process.platform !== 'darwin') {
+      showMainWindow();
+    }
+  });
+  updateTrayMenu();
+}
+
+function getWindowIcon() {
+  const icoPath = path.join(__dirname, '../build/icon.ico');
+  if (require('fs').existsSync(icoPath)) {
+    return icoPath;
+  }
+  return createAppIcon(256, false);
+}
+
+function createWindow(): void {
+  const windowIcon = getWindowIcon();
+  mainWindow = new BrowserWindow({
+    width: 1200,
+    height: 780,
+    minWidth: 940,
+    minHeight: 640,
+    icon: windowIcon,
+    title: 'PulseFlow',
+    autoHideMenuBar: true,
+    backgroundColor: '#060913',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  mainWindow.setIcon(windowIcon);
+
+  mainWindow.on('close', (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      mainWindow?.hide();
+    }
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    void mainWindow.loadURL(devUrl);
+  } else {
+    void mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
+  }
+}
+
+function registerIpcHandlers(): void {
+  ipcMain.handle('get-dashboard-data', () => {
+    return {
+      activities: db.getTodayActivities(),
+      breakdown: db.getCategoryBreakdown(),
+      limits: db.getLimits(),
+      status: tracker.getStatus(),
+      aiSummary: db.getAiSummary(),
+      settings: db.getSettings(),
+      yesterday: db.getYesterdayStats(),
+    };
+  });
+
+  ipcMain.handle('get-history', (_event, days: number) => {
+    return db.getHistory(days);
+  });
+
+  ipcMain.handle('get-history-range', (_event, startDate: string, endDate: string) => {
+    return db.getHistoryRange(startDate, endDate);
+  });
+
+  ipcMain.handle('get-day-details', (_event, date: string) => {
+    return db.getDayDetails(date);
+  });
+
+  ipcMain.handle('get-available-dates', () => {
+    return db.getAvailableDates();
+  });
+
+  ipcMain.handle('get-db-stats', () => {
+    return db.getDatabaseStats();
+  });
+
+  ipcMain.handle('export-csv', async (_event, startDate: string, endDate: string) => {
+    const csv = db.exportHistoryCsv(startDate, endDate);
+    const { canceled, filePath } = await dialog.showSaveDialog({
+      title: 'Exportovat statistiky do CSV',
+      defaultPath: `pulseflow-statistiky-${startDate}-az-${endDate}.csv`,
+      filters: [{ name: 'CSV soubor', extensions: ['csv'] }],
+    });
+    if (canceled || !filePath) return false;
+    fs.writeFileSync(filePath, csv, 'utf8');
+    return true;
+  });
+
+  ipcMain.handle('notify-focus-complete', (_event, mode: 'work' | 'break', minutes: number) => {
+    if (!Notification.isSupported()) return;
+    new Notification({
+      title: mode === 'work' ? 'Blok soustředění dokončen!' : 'Pauza skončila!',
+      body:
+        mode === 'work'
+          ? `Skvělá práce! Odcvičili jste ${minutes} minut hluboké práce. Dejte si krátkou pauzu.`
+          : 'Přestávka je u konce, můžete se vrátit k práci.',
+    }).show();
+  });
+
+  ipcMain.handle(
+    'upsert-limit',
+    (_event, targetType: 'app' | 'category', targetName: string, dailyLimitMinutes: number) => {
+      db.upsertLimit(targetType, targetName, dailyLimitMinutes, true);
+      return db.getLimits();
+    }
+  );
+
+  ipcMain.handle('delete-limit', (_event, id: number) => {
+    db.deleteLimit(id);
+    return db.getLimits();
+  });
+
+  ipcMain.handle('toggle-limit', (_event, id: number, enabled: boolean) => {
+    db.toggleLimit(id, enabled);
+    return db.getLimits();
+  });
+
+  ipcMain.handle('snooze-limit', (_event, id: number, minutes = 15) => {
+    limitMonitor.snoozeLimit(id, minutes);
+  });
+
+  ipcMain.handle('get-settings', () => {
+    return db.getSettings();
+  });
+
+  ipcMain.handle('update-settings', (_event, partial: Partial<AppSettings>) => {
+    const updated = db.updateSettings(partial);
+    if (partial.autoLaunch !== undefined) {
+      try {
+        app.setLoginItemSettings({ openAtLogin: updated.autoLaunch });
+      } catch (err) {
+        console.warn('[App] Failed to update login item settings:', err);
+      }
+    }
+    return updated;
+  });
+
+  ipcMain.handle('get-app-categories', () => {
+    return db.getAllAppCategories();
+  });
+
+  ipcMain.handle('set-app-category', (_event, appName: string, category: Category) => {
+    db.setCategory(appName, category, 'manual');
+    return db.getAllAppCategories();
+  });
+
+  ipcMain.handle('generate-ai-summary', () => {
+    const activities = db.getTodayActivities();
+    const breakdown = db.getCategoryBreakdown();
+    const limits = db.getLimits();
+    const summary = generateDailySummary(activities, breakdown, limits);
+    db.saveAiSummary(summary);
+    return { summary };
+  });
+
+  ipcMain.handle('toggle-pause', () => {
+    const next = !tracker.getPaused();
+    tracker.setPaused(next);
+    updateTrayMenu();
+    return next;
+  });
+}
+
+app.whenReady().then(async () => {
+  if (process.platform === 'win32') {
+    app.setAppUserModelId('com.pulseflow.tracker');
+  }
+
+  db = new TrackerDatabase();
+  await db.init();
+
+  limitMonitor = new LimitMonitor(db);
+  tracker = new ActivityTracker(db, limitMonitor);
+
+  tracker.onStatusChange((status) => {
+    mainWindow?.webContents.send('tracker-status', status);
+  });
+
+  tracker.onDistraction((switchesCount) => {
+    mainWindow?.webContents.send('distraction-alert', switchesCount);
+  });
+
+  limitMonitor.onAlert((alert) => {
+    mainWindow?.webContents.send('limit-alert', alert);
+  });
+
+  registerIpcHandlers();
+  createTray();
+  createWindow();
+  tracker.start();
+});
+
+app.on('before-quit', () => {
+  isQuitting = true;
+  tracker?.stop();
+  db?.close();
+});
+
+app.on('window-all-closed', () => {
+  // Keep running in System Tray on Windows/Linux/macOS
+});
+
+app.on('activate', () => {
+  showMainWindow();
+});
