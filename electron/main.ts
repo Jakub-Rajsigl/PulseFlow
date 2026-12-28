@@ -1,7 +1,12 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, Tray } from 'electron';
 import fs from 'fs';
 import path from 'path';
-import { generateDailySummary } from './ai';
+import {
+  categorizeWithContext,
+  generateCoachInsight,
+  generateDailySummary,
+  generateHistoryReport,
+} from './ai';
 import { AppSettings, Category, TrackerDatabase } from './database';
 import { LimitMonitor } from './limits';
 import { ActivityTracker } from './tracker';
@@ -167,6 +172,29 @@ function registerIpcHandlers(): void {
     return true;
   });
 
+  ipcMain.handle('export-json', async () => {
+    const json = db.exportAllJson();
+    const { canceled, filePath } = await dialog.showSaveDialog({
+      title: 'Exportovat zálohu PulseFlow (JSON)',
+      defaultPath: `pulseflow-backup-${new Date().toISOString().slice(0, 10)}.json`,
+      filters: [{ name: 'JSON soubor', extensions: ['json'] }],
+    });
+    if (canceled || !filePath) return false;
+    fs.writeFileSync(filePath, json, 'utf8');
+    return true;
+  });
+
+  ipcMain.handle('import-json', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog({
+      title: 'Importovat zálohu PulseFlow (JSON)',
+      filters: [{ name: 'JSON soubor', extensions: ['json'] }],
+      properties: ['openFile'],
+    });
+    if (canceled || filePaths.length === 0) return null;
+    const content = fs.readFileSync(filePaths[0], 'utf8');
+    return db.importAllJson(content);
+  });
+
   ipcMain.handle('notify-focus-complete', (_event, mode: 'work' | 'break', minutes: number) => {
     if (!Notification.isSupported()) return;
     new Notification({
@@ -234,6 +262,60 @@ function registerIpcHandlers(): void {
     return { summary };
   });
 
+  ipcMain.handle('generate-coach-insight', async () => {
+    const activities = db.getTodayActivities();
+    const breakdown = db.getCategoryBreakdown();
+    const limits = db.getLimits();
+    const settings = db.getSettings();
+    const status = tracker.getStatus();
+    const insight = await generateCoachInsight({
+      activities,
+      breakdown,
+      limits,
+      switchesLast3Min: status.switchesLast3Min,
+      apiKey: settings.geminiApiKey,
+    });
+    db.saveAiSummary(insight.summary);
+    return insight;
+  });
+
+  ipcMain.handle('suggest-app-category', async (_event, appName: string, windowTitle = '') => {
+    const settings = db.getSettings();
+    const knownCategories = db.getAllAppCategories().map((c) => ({
+      appName: c.appName,
+      category: c.category,
+    }));
+    const suggestion = await categorizeWithContext({
+      appName,
+      windowTitle,
+      knownCategories,
+      apiKey: settings.geminiApiKey,
+      hideWindowTitles: settings.privacyHideWindowTitles,
+      forceRefresh: true,
+    });
+    db.setCategory(appName, suggestion.category, suggestion.source);
+    return suggestion;
+  });
+
+  ipcMain.handle(
+    'generate-history-report',
+    async (_event, startDate: string, endDate: string, selectedDate: string) => {
+      const settings = db.getSettings();
+      const history = db.getHistoryRange(startDate, endDate);
+      const dayDetails = db.getDayDetails(selectedDate);
+      return generateHistoryReport({
+        history,
+        dayActivities: dayDetails.activities,
+        selectedDate,
+        apiKey: settings.geminiApiKey,
+      });
+    }
+  );
+
+  ipcMain.handle('snooze-flow-guard', (_event, minutes = 15) => {
+    tracker.snoozeFlowGuard(minutes);
+  });
+
   ipcMain.handle('toggle-pause', () => {
     const next = !tracker.getPaused();
     tracker.setPaused(next);
@@ -243,32 +325,42 @@ function registerIpcHandlers(): void {
 }
 
 app.whenReady().then(async () => {
-  if (process.platform === 'win32') {
-    app.setAppUserModelId('com.pulseflow.tracker');
+  try {
+    if (process.platform === 'win32') {
+      app.setAppUserModelId('com.pulseflow.tracker');
+    }
+
+    db = new TrackerDatabase();
+    await db.init();
+
+    limitMonitor = new LimitMonitor(db);
+    tracker = new ActivityTracker(db, limitMonitor);
+
+    tracker.onStatusChange((status) => {
+      mainWindow?.webContents.send('tracker-status', status);
+    });
+
+    tracker.onDistraction((switchesCount) => {
+      mainWindow?.webContents.send('distraction-alert', switchesCount);
+    });
+
+    tracker.onFlowGuard((alert) => {
+      mainWindow?.webContents.send('flow-guard-alert', alert);
+    });
+
+    limitMonitor.onAlert((alert) => {
+      mainWindow?.webContents.send('limit-alert', alert);
+    });
+
+    registerIpcHandlers();
+    createTray();
+    createWindow();
+    tracker.start();
+  } catch (err) {
+    console.error('[App] Fatal startup error:', err);
+    dialog.showErrorBox('Chyba při spuštění PulseFlow', String(err));
+    app.quit();
   }
-
-  db = new TrackerDatabase();
-  await db.init();
-
-  limitMonitor = new LimitMonitor(db);
-  tracker = new ActivityTracker(db, limitMonitor);
-
-  tracker.onStatusChange((status) => {
-    mainWindow?.webContents.send('tracker-status', status);
-  });
-
-  tracker.onDistraction((switchesCount) => {
-    mainWindow?.webContents.send('distraction-alert', switchesCount);
-  });
-
-  limitMonitor.onAlert((alert) => {
-    mainWindow?.webContents.send('limit-alert', alert);
-  });
-
-  registerIpcHandlers();
-  createTray();
-  createWindow();
-  tracker.start();
 });
 
 app.on('before-quit', () => {

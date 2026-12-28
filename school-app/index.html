@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="cs" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PulseFlow — School Edition (Zero-Node)</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script defer src="./js/storage.js"></script>
+    <script defer src="./js/ai.js"></script>
+    <script defer src="./js/charts.js"></script>
+    <script defer src="./js/app.js"></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- Ambient Background Orbs -->
+      <div class="bg-orbs" aria-hidden="true">
+        <div class="orb orb-1"></div>
+        <div class="orb orb-2"></div>
+        <div class="orb orb-3"></div>
+      </div>
+
+      <!-- Sidebar -->
+      <aside class="sidebar">
+        <div>
+          <div class="brand-row">
+            <div class="brand-left">
+              <div class="brand-logo">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="2 12 6 12 9 4 15 20 18 12 22 12"></polyline>
+                </svg>
+              </div>
+              <div>
+                <div class="brand-title">PulseFlow</div>
+                <div class="brand-sub">School Zero-Node</div>
+              </div>
+            </div>
+            <button id="theme-toggle" class="icon-btn" title="Přepnout tmavý/světlý režim">🌙</button>
+          </div>
+
+          <nav class="nav-list" id="nav-list">
+            <button class="nav-item active" data-tab="dashboard">📊 <span>Přehled</span></button>
+            <button class="nav-item" data-tab="focus">🔥 <span>Soustředění</span> <span id="sidebar-focus-badge" class="nav-badge hidden"></span></button>
+            <button class="nav-item" data-tab="limits">🛡️ <span>Limity a pravidla</span></button>
+            <button class="nav-item" data-tab="history">📈 <span>Historie a statistiky</span></button>
+            <button class="nav-item" data-tab="settings">⚙️ <span>Nastavení</span></button>
+          </nav>
+        </div>
+
+        <!-- Live Tracker / Manual Session Widget -->
+        <div class="status-card">
+          <div class="status-header">
+            <div class="status-indicator">
+              <span id="status-dot" class="dot dot-active"></span>
+              <span id="status-label" class="status-label">Manuální / Python</span>
+            </div>
+            <button id="pause-toggle" class="pill-btn">Pauza</button>
+          </div>
+          <div id="status-app" class="status-app">VS Code</div>
+          <div id="status-cat" class="status-cat">Práce / Studium</div>
+
+          <div class="manual-switcher">
+            <input id="manual-app-input" type="text" placeholder="Sledovat aplikaci/web…" />
+            <button id="manual-app-btn" class="btn-mini">Start</button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main Content -->
+      <main class="main-area">
+        <div class="container">
+          <div id="alert-stack" class="alert-stack"></div>
+          <div id="view-root" class="animate-page"></div>
+        </div>
+      </main>
+    </div>
+
+    <div id="chart-tooltip" class="chart-tooltip hidden"></div>
+  </body>
+</html>

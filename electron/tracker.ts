@@ -1,7 +1,7 @@
 import { Notification, powerMonitor } from 'electron';
 import { ChildProcessWithoutNullStreams, execFile, spawn } from 'child_process';
 import { promisify } from 'util';
-import { categorizeLocally } from './ai';
+import { categorizeLocally, categorizeWithContext } from './ai';
 import { Category, TrackerDatabase } from './database';
 import { LimitMonitor } from './limits';
 
@@ -116,7 +116,10 @@ export function extractSiteFromTitle(rawApp: string, title: string): { appName: 
       }
     }
 
-    if (cleanedTitle.length > 0 && cleanedTitle !== 'Nová karta' && cleanedTitle !== 'New Tab') {
+    if (cleanedTitle.length > 0) {
+      if (/^(nová karta|new tab|nový list|start page)$/i.test(cleanedTitle)) {
+        return { appName: 'Nová karta', isWebsite: true };
+      }
       return {
         appName: cleanedTitle.slice(0, 36),
         isWebsite: true,
@@ -241,17 +244,31 @@ while ($true) {
   }
 }
 
+export interface FlowGuardAlertEvent {
+  reason: 'switches' | 'short_visits';
+  message: string;
+  targetApp?: string;
+  count: number;
+}
+
+const DISTRACTING_CATEGORIES = new Set<Category>(['Hry', 'Zábava / Videa', 'Sociální sítě']);
+
 export class ActivityTracker {
   private interval: NodeJS.Timeout | null = null;
   private isPaused = false;
   private isAfk = false;
   private currentActivity: ActiveWindowInfo | null = null;
   private lastAppName: string | null = null;
+  private lastAppCategory: Category | null = null;
+  private lastAppStartTs = Date.now();
   private switchTimestamps: number[] = [];
+  private shortDistractionVisits: Array<{ ts: number; appName: string }> = [];
+  private flowGuardSnoozedUntil = 0;
   private lastDistractionAlert = 0;
   private winReader = process.platform === 'win32' ? new WindowsActiveWindowReader() : null;
   private onStatusChangeCb?: (status: TrackerStatus) => void;
   private onDistractionCb?: (switchesCount: number) => void;
+  private onFlowGuardCb?: (alert: FlowGuardAlertEvent) => void;
 
   private readonly POLL_SECONDS = 3;
 
@@ -266,6 +283,14 @@ export class ActivityTracker {
 
   onDistraction(cb: (switchesCount: number) => void): void {
     this.onDistractionCb = cb;
+  }
+
+  onFlowGuard(cb: (alert: FlowGuardAlertEvent) => void): void {
+    this.onFlowGuardCb = cb;
+  }
+
+  snoozeFlowGuard(minutes = 15): void {
+    this.flowGuardSnoozedUntil = Date.now() + minutes * 60 * 1000;
   }
 
   start(): void {
@@ -341,35 +366,87 @@ export class ActivityTracker {
     const existing = this.db.getCategory(appName);
     if (existing) return existing.category;
 
-    const category = categorizeLocally(appName, windowTitle);
-    this.db.setCategory(appName, category, 'local');
-    return category;
+    const settings = this.db.getSettings();
+    const knownCategories = this.db.getAllAppCategories().map((c) => ({
+      appName: c.appName,
+      category: c.category,
+    }));
+
+    // Fast local categorization first, then async context-aware AI refinement if API key is present
+    const local = categorizeLocally(appName, windowTitle);
+    this.db.setCategory(appName, local.category, 'local');
+
+    if (settings.geminiApiKey.trim()) {
+      void categorizeWithContext({
+        appName,
+        windowTitle,
+        knownCategories,
+        apiKey: settings.geminiApiKey,
+        hideWindowTitles: settings.privacyHideWindowTitles,
+      }).then((res) => {
+        const current = this.db.getCategory(appName);
+        if (res.source === 'ai' && current?.source !== 'manual') {
+          this.db.setCategory(appName, res.category, 'ai');
+        }
+      });
+    }
+
+    return local.category;
   }
 
-  private checkDistraction(appName: string): void {
+  private checkDistraction(appName: string, category: Category): void {
     const now = Date.now();
     if (this.lastAppName && this.lastAppName !== appName) {
       this.switchTimestamps.push(now);
+
+      // Check if previous app was a short visit (< 2 min) to a distracting category
+      const visitDurationMs = now - this.lastAppStartTs;
+      if (this.lastAppCategory && DISTRACTING_CATEGORIES.has(this.lastAppCategory) && visitDurationMs < 120_000) {
+        this.shortDistractionVisits.push({ ts: now, appName: this.lastAppName });
+      }
+      this.lastAppStartTs = now;
     }
     this.lastAppName = appName;
+    this.lastAppCategory = category;
 
-    // Keep only last 3 minutes
+    // Keep only last 3 minutes for switches, 10 minutes for short distracting visits
     this.switchTimestamps = this.switchTimestamps.filter((t) => now - t <= 3 * 60 * 1000);
+    this.shortDistractionVisits = this.shortDistractionVisits.filter((v) => now - v.ts <= 10 * 60 * 1000);
 
     const settings = this.db.getSettings();
-    if (
-      settings.distractionAlerts &&
-      this.switchTimestamps.length > 15 &&
-      now - this.lastDistractionAlert > 10 * 60 * 1000
-    ) {
+    if (!settings.distractionAlerts || now < this.flowGuardSnoozedUntil || now - this.lastDistractionAlert < 8 * 60 * 1000) {
+      return;
+    }
+
+    if (this.switchTimestamps.length > 15) {
       this.lastDistractionAlert = now;
       if (Notification.isSupported()) {
         new Notification({
-          title: 'Detekována roztěkanost',
-          body: `Přepnuli jste okno ${this.switchTimestamps.length}× během posledních 3 minut. Možná je čas na krátkou pauzu!`,
+          title: 'Flow Guard: Detekována roztěkanost',
+          body: `Přepnuli jste okno ${this.switchTimestamps.length}× za poslední 3 minuty. Zkuste krátkou pauzu nebo 25m focus.`,
         }).show();
       }
       this.onDistractionCb?.(this.switchTimestamps.length);
+      this.onFlowGuardCb?.({
+        reason: 'switches',
+        count: this.switchTimestamps.length,
+        message: `Přepnuli jste okno ${this.switchTimestamps.length}× za poslední 3 minuty.`,
+      });
+    } else if (this.shortDistractionVisits.length >= 3) {
+      this.lastDistractionAlert = now;
+      const lastTarget = this.shortDistractionVisits[this.shortDistractionVisits.length - 1]?.appName;
+      if (Notification.isSupported()) {
+        new Notification({
+          title: 'Flow Guard: Časté odbíhání od práce',
+          body: `Za posledních 10 minut jste ${this.shortDistractionVisits.length}× krátce otevřeli rušivé weby/hry (${lastTarget}).`,
+        }).show();
+      }
+      this.onFlowGuardCb?.({
+        reason: 'short_visits',
+        count: this.shortDistractionVisits.length,
+        targetApp: lastTarget,
+        message: `Za posledních 10 minut jste ${this.shortDistractionVisits.length}× krátce odběhli k rušivému obsahu (${lastTarget}).`,
+      });
     }
   }
 
@@ -409,7 +486,7 @@ export class ActivityTracker {
     };
 
     this.db.recordActivity(appName, raw.processName, raw.title, isWebsite, this.POLL_SECONDS);
-    this.checkDistraction(appName);
+    this.checkDistraction(appName, category);
     this.limitMonitor.checkLimits(appName, category);
     this.emitStatus();
   }

@@ -4,15 +4,27 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   Globe,
+  LayoutGrid,
+  Lock,
   Monitor,
   Search,
   ShieldCheck,
+  ShieldPlus,
   Sparkles,
   Timer,
   TrendingUp,
+  Wand2,
   Zap,
 } from 'lucide-react';
-import { ActivitySummaryItem, CategoryBreakdownItem, LimitRule, TrackerStatus } from '../types';
+import {
+  ActivitySummaryItem,
+  CATEGORIES,
+  Category,
+  CategoryBreakdownItem,
+  CoachInsight,
+  LimitRule,
+  TrackerStatus,
+} from '../types';
 import {
   CATEGORY_BADGE_CLASSES,
   CATEGORY_COLORS,
@@ -26,10 +38,17 @@ interface DashboardProps {
   breakdown: CategoryBreakdownItem[];
   limits: LimitRule[];
   status: TrackerStatus | null;
+  coachInsight: CoachInsight | null;
   aiSummary: string | null;
   aiLoading: boolean;
+  hasApiKey: boolean;
+  privacyHideWindowTitles: boolean;
   yesterday: { totalSeconds: number; productiveSeconds: number };
   onGenerateAiSummary: () => void;
+  onCoachAction: (insight: CoachInsight) => void;
+  onQuickChangeCategory: (appName: string, category: Category) => Promise<void>;
+  onQuickSuggestCategory: (appName: string, windowTitle: string) => Promise<void>;
+  onQuickSetLimit: (appName: string, minutes: number) => Promise<void>;
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({
@@ -37,13 +56,23 @@ export const Dashboard: React.FC<DashboardProps> = ({
   breakdown,
   limits,
   status,
+  coachInsight,
   aiSummary,
   aiLoading,
+  hasApiKey,
+  privacyHideWindowTitles,
   yesterday,
   onGenerateAiSummary,
+  onCoachAction,
+  onQuickChangeCategory,
+  onQuickSuggestCategory,
+  onQuickSetLimit,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [showAllApps, setShowAllApps] = useState(false);
+  const [editingLimitApp, setEditingLimitApp] = useState<string | null>(null);
+  const [quickLimitMin, setQuickLimitMin] = useState(30);
+  const [suggestingApp, setSuggestingApp] = useState<string | null>(null);
 
   const totalSeconds = activities.reduce((sum, a) => sum + a.durationSeconds, 0);
   const productiveSeconds = breakdown.find((b) => b.category === 'Práce / Studium')?.durationSeconds ?? 0;
@@ -67,6 +96,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
     month: 'long',
   });
 
+  const privacyLabel = !hasApiKey
+    ? '100% lokálně (offline)'
+    : privacyHideWindowTitles
+      ? 'Anonymizováno lokálně'
+      : 'AI s kontextem oken';
+
+  const coachMode = aiLoading ? 'loading' : coachInsight?.mode ?? (hasApiKey ? 'ai' : 'offline');
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -80,18 +117,29 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </p>
         </div>
 
-        {status?.currentActivity && !status.isPaused && !status.isAfk && (
-          <div className="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-2xl glass-card border-cyan-500/30 text-xs font-medium animate-slide-down">
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-400" />
-            </span>
-            <span className="text-slate-400">Aktivní:</span>
-            <span className="font-bold text-slate-800 dark:text-white">{status.currentActivity.appName}</span>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div
+            title="Stav ochrany soukromí při AI analýze"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-card text-[11px] font-semibold text-slate-500 dark:text-slate-300"
+          >
+            <Lock className="w-3.5 h-3.5 text-emerald-500" />
+            <span>{privacyLabel}</span>
           </div>
-        )}
+
+          {status?.currentActivity && !status.isPaused && !status.isAfk && (
+            <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-xl glass-card border-cyan-500/30 text-xs font-medium animate-slide-down">
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-400" />
+              </span>
+              <span className="text-slate-400">Aktivní:</span>
+              <span className="font-bold text-slate-800 dark:text-white">{status.currentActivity.appName}</span>
+            </div>
+          )}
+        </div>
       </div>
 
+      {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="relative overflow-hidden glass-card-hover rounded-2xl p-4 animate-card-1">
           <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-cyan-500 to-blue-500" />
@@ -165,10 +213,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
           </div>
           <div className="text-2xl font-extrabold tracking-tight">{activeLimitsCount}</div>
-          <div className="text-xs text-slate-400 mt-1">Chytrá ochrana času</div>
+          <div className="text-xs text-slate-400 mt-1">Flow Guard aktivní</div>
         </div>
       </div>
 
+      {/* Main Grid: Donut Chart + Top Apps */}
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
         <div className="lg:col-span-2 glass-card rounded-2xl p-5 flex flex-col animate-card-2">
           <h3 className="font-semibold text-base mb-4">Rozdělení podle kategorií</h3>
@@ -198,11 +247,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       ))}
                     </Pie>
                     <Tooltip
-                      formatter={(value: number) => formatDurationCompact(value)}
+                      formatter={(value: number, name: string) => {
+                        const pct = totalSeconds > 0 ? Math.round((value / totalSeconds) * 100) : 0;
+                        return [`${formatDuration(value)} (${pct} %)`, name];
+                      }}
                       contentStyle={{
-                        backgroundColor: 'rgba(15, 23, 42, 0.92)',
+                        backgroundColor: 'rgba(15, 23, 42, 0.94)',
                         backdropFilter: 'blur(8px)',
-                        borderColor: 'rgba(255,255,255,0.1)',
+                        borderColor: 'rgba(255,255,255,0.12)',
                         borderRadius: '0.85rem',
                         color: '#f8fafc',
                         fontSize: '12px',
@@ -276,10 +328,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 : 'Žádná aplikace neodpovídá hledání.'}
             </div>
           ) : (
-            <div className="space-y-3 max-h-[340px] overflow-y-auto pr-1">
+            <div className="space-y-3 max-h-[360px] overflow-y-auto pr-1">
               {displayedActivities.map((act) => {
                 const widthPct = Math.max(4, Math.round((act.durationSeconds / maxAppSec) * 100));
                 const CatIcon = CATEGORY_ICONS[act.category];
+                const isNewTab = /^(nová karta|new tab)$/i.test(act.appName);
+
                 return (
                   <div
                     key={act.appName}
@@ -287,7 +341,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2 text-sm">
                       <div className="flex items-center gap-2.5 min-w-0">
-                        {act.isWebsite ? (
+                        {isNewTab ? (
+                          <LayoutGrid className="w-4 h-4 text-slate-400 shrink-0" />
+                        ) : act.isWebsite ? (
                           <Globe className="w-4 h-4 text-cyan-400 shrink-0 transition-transform duration-200 group-hover:scale-110" />
                         ) : (
                           <Monitor className="w-4 h-4 text-blue-400 shrink-0 transition-transform duration-200 group-hover:scale-110" />
@@ -302,10 +358,80 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           {act.category}
                         </span>
                       </div>
-                      <span className="text-xs font-bold text-slate-600 dark:text-slate-300 shrink-0 tabular-nums">
-                        {formatDuration(act.durationSeconds)}
-                      </span>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {/* Quick Hover Actions */}
+                        <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 transition-opacity duration-150">
+                          <select
+                            title="Rychle změnit kategorii"
+                            value={act.category}
+                            onChange={(e) => void onQuickChangeCategory(act.appName, e.target.value as Category)}
+                            className="rounded-lg border border-slate-200 dark:border-white/10 bg-white/90 dark:bg-slate-900 px-1.5 py-0.5 text-[11px] focus:outline-none"
+                          >
+                            {CATEGORIES.map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                          </select>
+
+                          <button
+                            title="Navrhnout kategorii pomocí AI / kontextu"
+                            disabled={suggestingApp === act.appName}
+                            onClick={async () => {
+                              setSuggestingApp(act.appName);
+                              try {
+                                await onQuickSuggestCategory(act.appName, act.windowTitle);
+                              } finally {
+                                setSuggestingApp(null);
+                              }
+                            }}
+                            className="p-1 rounded-lg text-sky-400 hover:bg-sky-500/15 transition"
+                          >
+                            <Wand2 className={`w-3.5 h-3.5 ${suggestingApp === act.appName ? 'animate-spin' : ''}`} />
+                          </button>
+
+                          <button
+                            title="Nastavit denní limit"
+                            onClick={() => {
+                              setEditingLimitApp(editingLimitApp === act.appName ? null : act.appName);
+                              setQuickLimitMin(30);
+                            }}
+                            className="p-1 rounded-lg text-amber-400 hover:bg-amber-500/15 transition"
+                          >
+                            <ShieldPlus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <span className="text-xs font-bold text-slate-600 dark:text-slate-300 tabular-nums ml-1">
+                          {formatDuration(act.durationSeconds)}
+                        </span>
+                      </div>
                     </div>
+
+                    {editingLimitApp === act.appName && (
+                      <div className="flex items-center gap-2 pt-1 animate-slide-down">
+                        <span className="text-[11px] text-slate-400">Denní limit (min):</span>
+                        <input
+                          type="number"
+                          min={5}
+                          max={600}
+                          value={quickLimitMin}
+                          onChange={(e) => setQuickLimitMin(Number(e.target.value))}
+                          className="w-16 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-950/70 px-2 py-0.5 text-xs"
+                        />
+                        <button
+                          onClick={async () => {
+                            await onQuickSetLimit(act.appName, quickLimitMin);
+                            setEditingLimitApp(null);
+                          }}
+                          className="px-2.5 py-0.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold"
+                        >
+                          Uložit limit
+                        </button>
+                      </div>
+                    )}
+
                     <div className="h-1.5 w-full rounded-full bg-slate-200/70 dark:bg-slate-800/90 overflow-hidden">
                       <div
                         className="h-full rounded-full transition-all duration-700 ease-out"
@@ -323,6 +449,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       </div>
 
+      {/* Chytrý kouč produktivity */}
       <div className="relative overflow-hidden rounded-2xl border border-blue-500/30 bg-gradient-to-br from-blue-500/15 via-sky-500/10 to-cyan-500/10 backdrop-blur-xl p-5 shadow-lg shadow-blue-500/10 animate-card-4">
         <div className="flex flex-wrap items-center justify-between gap-4 mb-3">
           <div className="flex items-center gap-3">
@@ -330,9 +457,26 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <Sparkles className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-semibold text-base">Chytrý kouč produktivity</h3>
+              <div className="flex items-center gap-2.5">
+                <h3 className="font-semibold text-base">Chytrý kouč produktivity</h3>
+                <span
+                  className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                    coachMode === 'loading'
+                      ? 'border-amber-400/40 bg-amber-500/15 text-amber-300'
+                      : coachMode === 'ai'
+                        ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-300'
+                        : 'border-slate-400/30 bg-slate-500/15 text-slate-300'
+                  }`}
+                >
+                  {coachMode === 'loading'
+                    ? 'Načítání…'
+                    : coachMode === 'ai'
+                      ? 'Aktivní AI'
+                      : 'Offline pravidla'}
+                </span>
+              </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Lokální analýza vašeho dnešního tempa, žroutů času a doporučení limitů
+                Vyhodnocení produktivity, přepínání oken a limitů s konkrétním doporučením
               </p>
             </div>
           </div>
@@ -347,13 +491,24 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </button>
         </div>
 
-        {aiSummary ? (
-          <div className="mt-3 rounded-xl bg-white/80 dark:bg-slate-950/70 backdrop-blur-md border border-slate-200/80 dark:border-white/[0.08] p-4 text-sm leading-relaxed whitespace-pre-line text-slate-700 dark:text-slate-200 animate-slide-down">
-            {aiSummary}
+        {(coachInsight?.summary || aiSummary) ? (
+          <div className="mt-3 rounded-xl bg-white/80 dark:bg-slate-950/70 backdrop-blur-md border border-slate-200/80 dark:border-white/[0.08] p-4 flex flex-wrap items-center justify-between gap-4 animate-slide-down">
+            <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-200 flex-1 min-w-[240px]">
+              {coachInsight?.summary ?? aiSummary}
+            </p>
+            {coachInsight && coachInsight.actionType !== 'none' && (
+              <button
+                onClick={() => onCoachAction(coachInsight)}
+                className="shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-md shadow-blue-500/20 active:scale-95 transition"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                {coachInsight.actionLabel}
+              </button>
+            )}
           </div>
         ) : (
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Klikněte na tlačítko výše a získejte přehledné zhodnocení dnešní produktivity, žroutů času a návrh na úpravu limitů.
+            Klikněte na tlačítko výše a získejte stručné doporučení na míru pro zbytek dne.
           </p>
         )}
       </div>

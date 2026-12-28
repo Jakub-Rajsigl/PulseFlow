@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { Calendar, ChevronLeft, ChevronRight, Download, Globe, Monitor } from 'lucide-react';
-import { DailyHistoryItem, DayDetails } from '../types';
+import { Calendar, ChevronLeft, ChevronRight, Download, Globe, Monitor, Sparkles } from 'lucide-react';
+import { DailyHistoryItem, DayDetails, HistoryReport } from '../types';
 import { CATEGORY_BADGE_CLASSES, CATEGORY_COLORS, formatDuration, formatDurationCompact } from '../utils/format';
 
 function toLocalDateStr(d: Date): string {
@@ -31,6 +31,8 @@ export const History: React.FC = () => {
   const [dayDetails, setDayDetails] = useState<DayDetails | null>(null);
   const [availableDates, setAvailableDates] = useState<string[]>([]);
   const [exportMsg, setExportMsg] = useState<string | null>(null);
+  const [aiReport, setAiReport] = useState<HistoryReport | null>(null);
+  const [reportLoading, setReportLoading] = useState(false);
 
   const loadRange = useCallback(async (start: string, end: string) => {
     const data = await window.electronAPI.getHistoryRange(start, end);
@@ -70,6 +72,16 @@ export const History: React.FC = () => {
     if (ok) {
       setExportMsg('Exportováno do CSV');
       setTimeout(() => setExportMsg(null), 2500);
+    }
+  };
+
+  const handleGenerateReport = async () => {
+    setReportLoading(true);
+    try {
+      const report = await window.electronAPI.generateHistoryReport(startDate, endDate, selectedDate);
+      setAiReport(report);
+    } finally {
+      setReportLoading(false);
     }
   };
 
@@ -132,6 +144,15 @@ export const History: React.FC = () => {
           </div>
 
           <button
+            onClick={() => void handleGenerateReport()}
+            disabled={reportLoading}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl brand-gradient-btn disabled:opacity-60 text-xs font-semibold"
+          >
+            <Sparkles className={`w-3.5 h-3.5 ${reportLoading ? 'animate-spin' : ''}`} />
+            {reportLoading ? 'Generuji report…' : 'Shrnout den/týden pomocí AI'}
+          </button>
+
+          <button
             onClick={() => void handleExportCsv()}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-slate-900/70 hover:bg-slate-100 dark:hover:bg-white/10 text-xs font-semibold active:scale-95 transition-all"
           >
@@ -164,6 +185,43 @@ export const History: React.FC = () => {
               onChange={(e) => setEndDate(e.target.value)}
               className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-xs text-slate-800 dark:text-slate-100"
             />
+          </div>
+        </div>
+      )}
+
+      {aiReport && (
+        <div className="rounded-2xl border border-blue-500/30 bg-gradient-to-br from-blue-500/15 via-sky-500/10 to-cyan-500/10 backdrop-blur-xl p-5 space-y-4 animate-slide-down">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Sparkles className="w-5 h-5 text-sky-400" />
+              <h3 className="font-semibold text-base">AI shrnutí období a dne</h3>
+            </div>
+            <span
+              className={`text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${
+                aiReport.mode === 'ai'
+                  ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-300'
+                  : 'border-slate-400/30 bg-slate-500/15 text-slate-300'
+              }`}
+            >
+              {aiReport.mode === 'ai' ? 'Aktivní AI' : 'Offline analýza'}
+            </span>
+          </div>
+
+          <p className="text-sm text-slate-700 dark:text-slate-200 leading-relaxed">{aiReport.summary}</p>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div className="rounded-xl bg-white/70 dark:bg-slate-950/60 border border-slate-200/70 dark:border-white/[0.08] p-3">
+              <div className="text-slate-400 mb-1">Hlavní žrout času</div>
+              <div className="font-semibold text-rose-400">{aiReport.topTimeWaster}</div>
+            </div>
+            <div className="rounded-xl bg-white/70 dark:bg-slate-950/60 border border-slate-200/70 dark:border-white/[0.08] p-3">
+              <div className="text-slate-400 mb-1">Nejlepší blok soustředění</div>
+              <div className="font-semibold text-emerald-400">{aiReport.bestFocusBlock}</div>
+            </div>
+            <div className="rounded-xl bg-white/70 dark:bg-slate-950/60 border border-slate-200/70 dark:border-white/[0.08] p-3">
+              <div className="text-slate-400 mb-1">1 tip na zítra</div>
+              <div className="font-semibold text-sky-400">{aiReport.tipForTomorrow}</div>
+            </div>
           </div>
         </div>
       )}

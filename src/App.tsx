@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Bell, X } from 'lucide-react';
+import { AlertTriangle, Bell, Lock, X } from 'lucide-react';
 import { Dashboard } from './components/Dashboard';
 import { FOCUS_PRESETS, FocusPreset, FocusTimer } from './components/FocusTimer';
 import { History } from './components/History';
@@ -10,10 +10,13 @@ import {
   AppCategoryEntry,
   AppSettings,
   Category,
+  CoachInsight,
   DailyHistoryItem,
   DashboardData,
   DatabaseStats,
   DayDetails,
+  FlowGuardAlert,
+  HistoryReport,
   LimitAlertEvent,
   NavTab,
   TrackerStatus,
@@ -29,6 +32,8 @@ declare global {
       getAvailableDates: () => Promise<string[]>;
       getDbStats: () => Promise<DatabaseStats>;
       exportCsv: (startDate: string, endDate: string) => Promise<boolean>;
+      exportJson: () => Promise<boolean>;
+      importJson: () => Promise<{ importedActivities: number; importedCategories: number; importedLimits: number } | null>;
       notifyFocusComplete: (mode: 'work' | 'break', minutes: number) => Promise<void>;
       upsertLimit: (
         targetType: 'app' | 'category',
@@ -43,10 +48,18 @@ declare global {
       getAppCategories: () => Promise<AppCategoryEntry[]>;
       setAppCategory: (appName: string, category: Category) => Promise<AppCategoryEntry[]>;
       generateAiSummary: () => Promise<{ summary: string }>;
+      generateCoachInsight: () => Promise<CoachInsight>;
+      suggestAppCategory: (
+        appName: string,
+        windowTitle?: string
+      ) => Promise<{ category: Category; source: 'ai' | 'local'; reason: string }>;
+      generateHistoryReport: (startDate: string, endDate: string, selectedDate: string) => Promise<HistoryReport>;
+      snoozeFlowGuard: (minutes?: number) => Promise<void>;
       togglePause: () => Promise<boolean>;
       onTrackerStatus: (callback: (status: TrackerStatus) => void) => () => void;
       onLimitAlert: (callback: (alert: LimitAlertEvent) => void) => () => void;
       onDistractionAlert: (callback: (switchesCount: number) => void) => () => void;
+      onFlowGuardAlert: (callback: (alert: FlowGuardAlert) => void) => () => void;
     };
   }
 }
@@ -56,8 +69,9 @@ export function App() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [appCategories, setAppCategories] = useState<AppCategoryEntry[]>([]);
   const [aiLoading, setAiLoading] = useState(false);
+  const [coachInsight, setCoachInsight] = useState<CoachInsight | null>(null);
   const [activeAlert, setActiveAlert] = useState<LimitAlertEvent | null>(null);
-  const [distractionBanner, setDistractionBanner] = useState<number | null>(null);
+  const [flowGuardAlert, setFlowGuardAlert] = useState<FlowGuardAlert | null>(null);
 
   const [focusPreset, setFocusPreset] = useState<FocusPreset>(FOCUS_PRESETS[0]);
   const [focusMode, setFocusMode] = useState<'work' | 'break'>('work');
@@ -114,15 +128,15 @@ export function App() {
       setActiveAlert(alert);
     });
 
-    const unsubDistraction = window.electronAPI.onDistractionAlert((count) => {
-      setDistractionBanner(count);
+    const unsubFlowGuard = window.electronAPI.onFlowGuardAlert((alert) => {
+      setFlowGuardAlert(alert);
     });
 
     return () => {
       clearInterval(timer);
       unsubStatus();
       unsubAlert();
-      unsubDistraction();
+      unsubFlowGuard();
     };
   }, [refreshAll]);
 
@@ -150,10 +164,28 @@ export function App() {
   const handleGenerateSummary = async () => {
     setAiLoading(true);
     try {
-      const res = await window.electronAPI.generateAiSummary();
-      setData((prev) => (prev ? { ...prev, aiSummary: res.summary } : prev));
+      const insight = await window.electronAPI.generateCoachInsight();
+      setCoachInsight(insight);
+      setData((prev) => (prev ? { ...prev, aiSummary: insight.summary } : prev));
     } finally {
       setAiLoading(false);
+    }
+  };
+
+  const startFocusMinutes = (minutes: number, mode: 'work' | 'break' = 'work') => {
+    setFocusMode(mode);
+    setFocusSecondsLeft(minutes * 60);
+    setFocusRunning(true);
+    setActiveTab('focus');
+  };
+
+  const handleCoachAction = (insight: CoachInsight) => {
+    if (insight.actionType === 'start_focus') {
+      startFocusMinutes(25, 'work');
+    } else if (insight.actionType === 'take_break') {
+      startFocusMinutes(5, 'break');
+    } else if (insight.actionType === 'set_limit') {
+      setActiveTab('limits');
     }
   };
 
@@ -236,21 +268,43 @@ export function App() {
             </div>
           )}
 
-          {distractionBanner !== null && (
-            <div className="animate-slide-down rounded-2xl border border-purple-500/40 bg-purple-500/15 backdrop-blur-xl p-4 flex items-center justify-between gap-4">
+          {/* Flow Guard Banner */}
+          {flowGuardAlert && (
+            <div className="animate-slide-down rounded-2xl border border-amber-500/40 bg-amber-500/15 backdrop-blur-xl p-4 flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3 text-sm">
-                <Bell className="w-5 h-5 text-purple-500 dark:text-purple-300 shrink-0" />
+                <Bell className="w-5 h-5 text-amber-400 shrink-0" />
                 <span>
-                  <strong>Detekována roztěkanost:</strong> Přepnuli jste okno {distractionBanner}× za poslední 3 minuty.
-                  Krátká pauza pomůže obnovit soustředění.
+                  <strong>Flow Guard:</strong> {flowGuardAlert.message} Chceš se vrátit do soustředění?
                 </span>
               </div>
-              <button
-                onClick={() => setDistractionBanner(null)}
-                className="p-1 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 transition"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  onClick={async () => {
+                    await window.electronAPI.snoozeFlowGuard(15);
+                    setFlowGuardAlert(null);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-black/10 dark:bg-white/15 hover:bg-white/25 text-xs font-medium transition"
+                >
+                  Odložit o 15 min
+                </button>
+                <button
+                  onClick={async () => {
+                    await window.electronAPI.snoozeFlowGuard(25);
+                    setFlowGuardAlert(null);
+                    startFocusMinutes(25, 'work');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  Zamknout na 25 min
+                </button>
+                <button
+                  onClick={() => setFlowGuardAlert(null)}
+                  className="p-1 rounded-lg hover:bg-white/10 transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           )}
 
@@ -261,10 +315,27 @@ export function App() {
                 breakdown={data.breakdown}
                 limits={data.limits}
                 status={data.status}
+                coachInsight={coachInsight}
                 aiSummary={data.aiSummary}
                 aiLoading={aiLoading}
+                hasApiKey={Boolean(data.settings.geminiApiKey)}
+                privacyHideWindowTitles={data.settings.privacyHideWindowTitles}
                 yesterday={data.yesterday}
                 onGenerateAiSummary={() => void handleGenerateSummary()}
+                onCoachAction={handleCoachAction}
+                onQuickChangeCategory={async (appName, category) => {
+                  const updated = await window.electronAPI.setAppCategory(appName, category);
+                  setAppCategories(updated);
+                  await refreshAll();
+                }}
+                onQuickSuggestCategory={async (appName, windowTitle) => {
+                  await window.electronAPI.suggestAppCategory(appName, windowTitle);
+                  await refreshAll();
+                }}
+                onQuickSetLimit={async (appName, minutes) => {
+                  const updated = await window.electronAPI.upsertLimit('app', appName, minutes);
+                  setData((prev) => (prev ? { ...prev, limits: updated } : prev));
+                }}
               />
             )}
 

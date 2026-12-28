@@ -42,10 +42,35 @@ export interface DailyHistoryItem {
 }
 
 export interface AppSettings {
+  geminiApiKey: string;
+  privacyHideWindowTitles: boolean;
   afkTimeoutMinutes: number;
   autoLaunch: boolean;
   theme: 'dark' | 'light';
   distractionAlerts: boolean;
+}
+
+export interface CoachInsight {
+  summary: string;
+  actionType: 'start_focus' | 'take_break' | 'set_limit' | 'none';
+  actionLabel: string;
+  actionTarget?: string;
+  mode: 'ai' | 'offline';
+}
+
+export interface HistoryReport {
+  summary: string;
+  topTimeWaster: string;
+  bestFocusBlock: string;
+  tipForTomorrow: string;
+  mode: 'ai' | 'offline';
+}
+
+export interface FlowGuardAlert {
+  reason: 'switches' | 'short_visits';
+  message: string;
+  targetApp?: string;
+  count: number;
 }
 
 export interface TrackerStatus {

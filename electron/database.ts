@@ -47,6 +47,8 @@ export interface DailyHistoryItem {
 }
 
 export interface AppSettings {
+  geminiApiKey: string;
+  privacyHideWindowTitles: boolean;
   afkTimeoutMinutes: number;
   autoLaunch: boolean;
   theme: 'dark' | 'light';
@@ -85,13 +87,29 @@ export class TrackerDatabase {
     });
 
     if (fs.existsSync(this.dbPath)) {
-      const fileBuffer = fs.readFileSync(this.dbPath);
-      this.db = new SQL.Database(fileBuffer);
+      try {
+        const fileBuffer = fs.readFileSync(this.dbPath);
+        if (fileBuffer.length > 0) {
+          this.db = new SQL.Database(fileBuffer);
+          this.createTables();
+        } else {
+          throw new Error('Empty database file');
+        }
+      } catch (err) {
+        console.warn('[Database] Corrupted database detected, creating fresh DB:', err);
+        try {
+          fs.renameSync(this.dbPath, `${this.dbPath}.corrupt-${Date.now()}`);
+        } catch {
+          // ignore backup error
+        }
+        this.db = new SQL.Database();
+        this.createTables();
+      }
     } else {
       this.db = new SQL.Database();
+      this.createTables();
     }
 
-    this.createTables();
     this.seedDefaults();
     this.saveNow();
   }
@@ -141,6 +159,8 @@ export class TrackerDatabase {
 
   private seedDefaults(): void {
     const defaults: Record<string, string> = {
+      geminiApiKey: '',
+      privacyHideWindowTitles: 'true',
       afkTimeoutMinutes: '5',
       autoLaunch: 'false',
       theme: 'dark',
@@ -168,7 +188,9 @@ export class TrackerDatabase {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
-    fs.writeFileSync(this.dbPath, Buffer.from(data));
+    const tmpPath = `${this.dbPath}.tmp`;
+    fs.writeFileSync(tmpPath, Buffer.from(data));
+    fs.renameSync(tmpPath, this.dbPath);
   }
 
   recordActivity(
@@ -413,6 +435,99 @@ export class TrackerDatabase {
     return '\uFEFF' + rows.join('\n');
   }
 
+  exportAllJson(): string {
+    const activitiesStmt = this.db.prepare(
+      'SELECT date, app_name, raw_app, window_title, is_website, duration_seconds, updated_at FROM activity_logs'
+    );
+    const activities: Array<Record<string, unknown>> = [];
+    while (activitiesStmt.step()) {
+      activities.push(activitiesStmt.getAsObject());
+    }
+    activitiesStmt.free();
+
+    const limitsStmt = this.db.prepare('SELECT target_type, target_name, daily_limit_minutes, enabled FROM limits');
+    const limits: Array<Record<string, unknown>> = [];
+    while (limitsStmt.step()) {
+      limits.push(limitsStmt.getAsObject());
+    }
+    limitsStmt.free();
+
+    return JSON.stringify(
+      {
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        activities,
+        appCategories: this.getAllAppCategories(),
+        limits,
+      },
+      null,
+      2
+    );
+  }
+
+  importAllJson(jsonText: string): { importedActivities: number; importedCategories: number; importedLimits: number } {
+    const parsed = JSON.parse(jsonText) as {
+      activities?: Array<{
+        date: string;
+        app_name: string;
+        raw_app?: string;
+        window_title?: string;
+        is_website?: number;
+        duration_seconds: number;
+        updated_at?: number;
+      }>;
+      appCategories?: Array<{ appName: string; category: Category; source?: 'local' | 'ai' | 'manual' }>;
+      limits?: Array<{ target_type: string; target_name: string; daily_limit_minutes: number; enabled?: number }>;
+    };
+
+    let importedActivities = 0;
+    let importedCategories = 0;
+    let importedLimits = 0;
+
+    if (Array.isArray(parsed.activities)) {
+      for (const a of parsed.activities) {
+        if (!a.date || !a.app_name || typeof a.duration_seconds !== 'number') continue;
+        this.db.run(
+          `INSERT INTO activity_logs (date, app_name, raw_app, window_title, is_website, duration_seconds, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(date, app_name) DO UPDATE SET
+             duration_seconds = MAX(activity_logs.duration_seconds, excluded.duration_seconds),
+             updated_at = excluded.updated_at`,
+          [
+            a.date,
+            a.app_name,
+            a.raw_app ?? a.app_name,
+            a.window_title ?? '',
+            a.is_website ? 1 : 0,
+            Math.max(0, Math.round(a.duration_seconds)),
+            a.updated_at ?? Date.now(),
+          ]
+        );
+        importedActivities++;
+      }
+    }
+
+    if (Array.isArray(parsed.appCategories)) {
+      for (const c of parsed.appCategories) {
+        if (!c.appName || !c.category) continue;
+        this.setCategory(c.appName, c.category, c.source ?? 'manual');
+        importedCategories++;
+      }
+    }
+
+    if (Array.isArray(parsed.limits)) {
+      for (const l of parsed.limits) {
+        if (!l.target_name || typeof l.daily_limit_minutes !== 'number') continue;
+        const t = l.target_type === 'category' ? 'category' : 'app';
+        this.upsertLimit(t, l.target_name, l.daily_limit_minutes, l.enabled !== 0);
+        importedLimits++;
+      }
+    }
+
+    this.saveNow();
+    return { importedActivities, importedCategories, importedLimits };
+  }
+
   getLimits(): LimitRule[] {
     const todayActivities = this.getTodayActivities();
     const appUsage = new Map<string, number>();
@@ -478,6 +593,8 @@ export class TrackerDatabase {
     }
     stmt.free();
     return {
+      geminiApiKey: map.geminiApiKey ?? '',
+      privacyHideWindowTitles: map.privacyHideWindowTitles !== 'false',
       afkTimeoutMinutes: Math.max(1, Number(map.afkTimeoutMinutes ?? '5')),
       autoLaunch: map.autoLaunch === 'true',
       theme: map.theme === 'light' ? 'light' : 'dark',
