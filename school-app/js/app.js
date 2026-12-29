@@ -57,11 +57,42 @@
     const appEl = document.getElementById('status-app');
     const catEl = document.getElementById('status-cat');
     const pauseBtn = document.getElementById('pause-toggle');
+    const currentCat = S.getCategoryForApp(state, currentApp).category;
+
     if (dot) dot.className = `dot ${isPaused ? 'dot-paused' : 'dot-active'}`;
     if (lbl) lbl.textContent = isPaused ? 'Pozastaveno' : pythonConnected ? 'Python Agent' : 'Manuální režim';
-    if (appEl) appEl.textContent = currentApp;
-    if (catEl) catEl.textContent = S.getCategoryForApp(state, currentApp).category;
+    if (appEl) appEl.textContent = S.normalizeAppName(currentApp);
+    if (catEl) catEl.textContent = currentCat;
     if (pauseBtn) pauseBtn.textContent = isPaused ? 'Obnovit' : 'Pauza';
+
+    // Update Reactive PulseFlow Aura & pulsing dot
+    const now = Date.now();
+    switchesWindow = switchesWindow.filter((t) => now - t <= 180000);
+    const isWarn =
+      !isPaused &&
+      (switchesWindow.length > 10 ||
+        currentCat === 'Hry' ||
+        currentCat === 'Zábava / Videa' ||
+        currentCat === 'Sociální sítě');
+
+    const aura = document.getElementById('aura-glow');
+    if (aura) {
+      aura.className = `aura-glow ${isPaused ? 'aura-paused' : isWarn ? 'aura-warn' : 'aura-focus'}`;
+    }
+    const brandDot = document.getElementById('brand-pulse-dot');
+    if (brandDot) {
+      brandDot.className = `pulse-dot-mini ${isPaused ? 'paused' : isWarn ? 'warn' : ''}`;
+    }
+
+    // Update Focus Score & Streak
+    const fs = S.computeFocusScore(state, switchesWindow.length);
+    const scoreEl = document.getElementById('focus-score-val');
+    const streakEl = document.getElementById('focus-streak-val');
+    if (scoreEl) scoreEl.textContent = String(fs.score);
+    if (streakEl) {
+      const dLabel = fs.streak === 1 ? 'den' : fs.streak >= 2 && fs.streak <= 4 ? 'dny' : 'dnů';
+      streakEl.textContent = `🔥 ${fs.streak} ${dLabel}`;
+    }
 
     const badge = document.getElementById('sidebar-focus-badge');
     if (badge) {
@@ -214,6 +245,14 @@
         </div>
       </div>
 
+      <div class="glass-card" style="padding:16px 20px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <h3 style="font-size:14px;font-weight:700;">Časová osa dne</h3>
+          <span style="font-size:11px;color:var(--text-muted);">Modrá = Práce • Oranžová = Zábava • Fialová = Ostatní</span>
+        </div>
+        <div id="timeline-box"></div>
+      </div>
+
       <div class="grid-2-3">
         <div class="glass-card">
           <h3 style="font-size:15px;font-weight:700;margin-bottom:14px;">Rozdělení podle kategorií</h3>
@@ -289,6 +328,7 @@
     `;
 
     C.renderDonut(document.getElementById('donut-box'), breakdown, totalSec);
+    C.renderTimelineStrip(document.getElementById('timeline-box'), S.getTodayTimeline(state));
 
     const searchInput = document.getElementById('dash-search');
     if (searchInput) searchInput.oninput = (e) => { searchQuery = e.target.value; renderDashboard(root); };

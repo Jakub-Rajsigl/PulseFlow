@@ -37,6 +37,8 @@ export const Settings: React.FC<SettingsProps> = ({
   const [apiKey, setApiKey] = useState(settings.geminiApiKey);
   const [showKey, setShowKey] = useState(false);
   const [hideWindowTitles, setHideWindowTitles] = useState(settings.privacyHideWindowTitles);
+  const [themeMode, setThemeMode] = useState<AppSettings['themeMode']>(settings.themeMode || 'auto');
+  const [miniWidgetEnabled, setMiniWidgetEnabled] = useState(settings.miniWidgetEnabled ?? true);
   const [afkMinutes, setAfkMinutes] = useState(settings.afkTimeoutMinutes);
   const [autoLaunch, setAutoLaunch] = useState(settings.autoLaunch);
   const [distractionAlerts, setDistractionAlerts] = useState(settings.distractionAlerts);
@@ -53,6 +55,8 @@ export const Settings: React.FC<SettingsProps> = ({
     await onSaveSettings({
       geminiApiKey: apiKey.trim(),
       privacyHideWindowTitles: hideWindowTitles,
+      themeMode,
+      miniWidgetEnabled,
       afkTimeoutMinutes: Math.max(1, afkMinutes),
       autoLaunch,
       distractionAlerts,
@@ -96,10 +100,58 @@ export const Settings: React.FC<SettingsProps> = ({
           <div className="space-y-4">
             <div className="flex items-center justify-between gap-4">
               <div>
+                <div className="text-sm font-semibold">Plovoucí mini-panel</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">
+                  Kompaktní widget v rohu obrazovky (rozbalí se po najetí)
+                </div>
+              </div>
+              <ToggleSwitch checked={miniWidgetEnabled} onChange={setMiniWidgetEnabled} />
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold mb-1">Barevný režim</label>
+              <select
+                value={themeMode}
+                onChange={(e) => setThemeMode(e.target.value as AppSettings['themeMode'])}
+                className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/80 dark:bg-slate-950/70 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="auto">Automaticky podle denní doby</option>
+                <option value="dark">Hluboký tmavý (OLED)</option>
+                <option value="warm">Teplejší odpolední</option>
+                <option value="light">Světlý denní</option>
+              </select>
+            </div>
+
+            <div className="flex items-center justify-between gap-4">
+              <div>
                 <div className="text-sm font-semibold">Spustit po startu systému</div>
                 <div className="text-xs text-slate-500 dark:text-slate-400">Automaticky spustí tracker na pozadí</div>
               </div>
               <ToggleSwitch checked={autoLaunch} onChange={setAutoLaunch} />
+            </div>
+
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div className="text-sm font-semibold">Plovoucí mini-panel</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">
+                  Kompaktní widget v rohu obrazovky (rozbalí se po najetí)
+                </div>
+              </div>
+              <ToggleSwitch checked={miniWidgetEnabled} onChange={setMiniWidgetEnabled} />
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold mb-1">Barevný režim</label>
+              <select
+                value={themeMode}
+                onChange={(e) => setThemeMode(e.target.value as AppSettings['themeMode'])}
+                className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/80 dark:bg-slate-950/70 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="auto">Automaticky podle denní doby</option>
+                <option value="dark">Hluboký tmavý (OLED)</option>
+                <option value="warm">Teplejší odpolední</option>
+                <option value="light">Světlý denní</option>
+              </select>
             </div>
 
             <div className="flex items-center justify-between gap-4">

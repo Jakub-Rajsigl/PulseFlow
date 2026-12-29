@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, screen, Tray } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import {
@@ -7,12 +7,18 @@ import {
   generateDailySummary,
   generateHistoryReport,
 } from './ai';
+import {
+  computeContextSwitchingScore,
+  computeFlowStreak,
+  computeLocalInsights,
+} from './analytics';
 import { AppSettings, Category, TrackerDatabase } from './database';
 import { LimitMonitor } from './limits';
 import { ActivityTracker } from './tracker';
 import { createAppIcon } from './trayIcon';
 
 let mainWindow: BrowserWindow | null = null;
+let miniWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 
@@ -49,6 +55,10 @@ function updateTrayMenu(): void {
     {
       label: 'Otevřít PulseFlow',
       click: () => showMainWindow(),
+    },
+    {
+      label: miniWindow?.isVisible() ? 'Skrýt plovoucí mini-panel' : 'Zobrazit plovoucí mini-panel',
+      click: () => toggleMiniWidget(),
     },
     {
       label: paused ? 'Obnovit sledování' : 'Pozastavit sledování',
@@ -127,16 +137,84 @@ function createWindow(): void {
   }
 }
 
+function createMiniWindow(): void {
+  if (miniWindow && !miniWindow.isDestroyed()) return;
+  const { workArea } = screen.getPrimaryDisplay();
+  const width = 310;
+  const height = 54;
+  miniWindow = new BrowserWindow({
+    width,
+    height,
+    x: workArea.x + workArea.width - width - 16,
+    y: workArea.y + 16,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    hasShadow: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  miniWindow.on('closed', () => {
+    miniWindow = null;
+  });
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    void miniWindow.loadURL(`${devUrl}#widget`);
+  } else {
+    void miniWindow.loadFile(path.join(__dirname, '../dist/index.html'), { hash: 'widget' });
+  }
+}
+
+function toggleMiniWidget(forceState?: boolean): void {
+  const shouldShow = forceState !== undefined ? forceState : !(miniWindow && miniWindow.isVisible());
+  if (shouldShow) {
+    if (!miniWindow || miniWindow.isDestroyed()) {
+      createMiniWindow();
+    } else {
+      miniWindow.showInactive();
+    }
+  } else {
+    miniWindow?.hide();
+  }
+  updateTrayMenu();
+}
+
 function registerIpcHandlers(): void {
   ipcMain.handle('get-dashboard-data', () => {
+    const activities = db.getTodayActivities();
+    const breakdown = db.getCategoryBreakdown();
+    const limits = db.getLimits();
+    const status = tracker.getStatus();
+    const timeline = db.getTodayTimeline();
+    const history = db.getHistory(30);
+
+    const totalSeconds = activities.reduce((s, a) => s + a.durationSeconds, 0);
+    const productiveSeconds = breakdown.find((b) => b.category === 'Práce / Studium')?.durationSeconds ?? 0;
+
     return {
-      activities: db.getTodayActivities(),
-      breakdown: db.getCategoryBreakdown(),
-      limits: db.getLimits(),
-      status: tracker.getStatus(),
+      activities,
+      breakdown,
+      limits,
+      status,
       aiSummary: db.getAiSummary(),
       settings: db.getSettings(),
       yesterday: db.getYesterdayStats(),
+      contextScore: computeContextSwitchingScore(
+        status.switchesLastHour,
+        productiveSeconds,
+        totalSeconds,
+        status.isPaused
+      ),
+      timeline,
+      localInsights: computeLocalInsights(timeline, activities),
+      flowStreak: computeFlowStreak(history),
     };
   });
 
@@ -241,7 +319,26 @@ function registerIpcHandlers(): void {
         console.warn('[App] Failed to update login item settings:', err);
       }
     }
+    if (partial.miniWidgetEnabled !== undefined) {
+      toggleMiniWidget(updated.miniWidgetEnabled);
+    }
     return updated;
+  });
+
+  ipcMain.handle('set-mini-widget-expanded', (_event, expanded: boolean) => {
+    if (!miniWindow || miniWindow.isDestroyed()) return;
+    const bounds = miniWindow.getBounds();
+    const targetH = expanded ? 148 : 54;
+    miniWindow.setBounds({ x: bounds.x, y: bounds.y, width: 310, height: targetH }, true);
+  });
+
+  ipcMain.handle('open-main-window', () => {
+    showMainWindow();
+  });
+
+  ipcMain.handle('toggle-mini-widget', (_event, show?: boolean) => {
+    toggleMiniWidget(show);
+    return Boolean(miniWindow && miniWindow.isVisible());
   });
 
   ipcMain.handle('get-app-categories', () => {
@@ -338,6 +435,7 @@ app.whenReady().then(async () => {
 
     tracker.onStatusChange((status) => {
       mainWindow?.webContents.send('tracker-status', status);
+      miniWindow?.webContents.send('tracker-status', status);
     });
 
     tracker.onDistraction((switchesCount) => {
@@ -355,6 +453,9 @@ app.whenReady().then(async () => {
     registerIpcHandlers();
     createTray();
     createWindow();
+    if (db.getSettings().miniWidgetEnabled) {
+      createMiniWindow();
+    }
     tracker.start();
   } catch (err) {
     console.error('[App] Fatal startup error:', err);

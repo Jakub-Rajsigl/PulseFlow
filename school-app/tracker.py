@@ -74,7 +74,8 @@ def get_active_window_win32():
                 is_website = True
                 break
         else:
-            if re.match(r"^(nová karta|new tab|nový list)$", cleaned, re.I):
+            cleaned = cleaned.replace("\ufffd", "")
+            if re.match(r"^(nov.?(\s+)karta|new\s+tab|nov.?\s+list)$", cleaned, re.I):
                 app_name = "Nová karta"
                 is_website = True
             elif cleaned:

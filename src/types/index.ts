@@ -47,7 +47,40 @@ export interface AppSettings {
   afkTimeoutMinutes: number;
   autoLaunch: boolean;
   theme: 'dark' | 'light';
+  themeMode: 'auto' | 'dark' | 'warm' | 'light';
+  miniWidgetEnabled: boolean;
   distractionAlerts: boolean;
+}
+
+export type TempoState = 'deep_flow' | 'steady' | 'fragmented' | 'paused';
+export type SegmentKind = 'deep_work' | 'distraction' | 'neutral' | 'break';
+export type StreakStage = 'seed' | 'sprout' | 'bloom' | 'flourish';
+
+export interface TimelineSegment {
+  date: string;
+  startTs: number;
+  endTs: number;
+  appName: string;
+  category: string;
+  kind: SegmentKind;
+}
+
+export interface ContextScoreResult {
+  focusScore: number;
+  switchesPerHour: number;
+  tempoState: TempoState;
+}
+
+export interface LocalInsightsResult {
+  bestFocusWindow: string;
+  topDistractionTrigger: string;
+  deepWorkBlocksCount: number;
+}
+
+export interface FlowStreakResult {
+  streakDays: number;
+  stage: StreakStage;
+  label: string;
 }
 
 export interface CoachInsight {
@@ -85,6 +118,7 @@ export interface TrackerStatus {
     category: Category;
   } | null;
   switchesLast3Min: number;
+  switchesLastHour: number;
 }
 
 export interface DashboardData {
@@ -98,6 +132,10 @@ export interface DashboardData {
     totalSeconds: number;
     productiveSeconds: number;
   };
+  contextScore: ContextScoreResult;
+  timeline: TimelineSegment[];
+  localInsights: LocalInsightsResult;
+  flowStreak: FlowStreakResult;
 }
 
 export interface DayDetails {

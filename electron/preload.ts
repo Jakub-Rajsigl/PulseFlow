@@ -24,6 +24,9 @@ export interface ElectronAPI {
   suggestAppCategory: (appName: string, windowTitle?: string) => Promise<unknown>;
   generateHistoryReport: (startDate: string, endDate: string, selectedDate: string) => Promise<unknown>;
   snoozeFlowGuard: (minutes?: number) => Promise<void>;
+  setMiniWidgetExpanded: (expanded: boolean) => Promise<void>;
+  openMainWindow: () => Promise<void>;
+  toggleMiniWidget: (show?: boolean) => Promise<boolean>;
   togglePause: () => Promise<boolean>;
   onTrackerStatus: (callback: (status: unknown) => void) => () => void;
   onLimitAlert: (callback: (alert: unknown) => void) => () => void;
@@ -58,6 +61,9 @@ const api: ElectronAPI = {
   generateHistoryReport: (startDate, endDate, selectedDate) =>
     ipcRenderer.invoke('generate-history-report', startDate, endDate, selectedDate),
   snoozeFlowGuard: (minutes = 15) => ipcRenderer.invoke('snooze-flow-guard', minutes),
+  setMiniWidgetExpanded: (expanded) => ipcRenderer.invoke('set-mini-widget-expanded', expanded),
+  openMainWindow: () => ipcRenderer.invoke('open-main-window'),
+  toggleMiniWidget: (show) => ipcRenderer.invoke('toggle-mini-widget', show),
   togglePause: () => ipcRenderer.invoke('toggle-pause'),
   onTrackerStatus: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, data: unknown) => callback(data);

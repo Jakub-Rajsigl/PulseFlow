@@ -22,10 +22,19 @@
     return toLocalDateStr(d);
   }
 
+  function normalizeAppName(name) {
+    let cleaned = String(name || '').replace(/\uFFFD/g, '').trim();
+    if (/^nov.?(\s+)karta$/i.test(cleaned) || /^new\s+tab$/i.test(cleaned)) {
+      return 'Nová karta';
+    }
+    return cleaned || 'Neznámá aplikace';
+  }
+
   function defaultState() {
     return {
       version: 1,
       activities: [], // { date, app_name, raw_app, window_title, is_website, duration_seconds, updated_at }
+      timelineSegments: [], // { date, startTs, endTs, appName, category }
       appCategories: [
         { appName: 'VS Code', category: 'Práce / Studium', source: 'local' },
         { appName: 'GitHub', category: 'Práce / Studium', source: 'local' },
@@ -97,6 +106,31 @@
         });
       }
     }
+    if (!Array.isArray(targetState.timelineSegments)) targetState.timelineSegments = [];
+    if (!targetState.timelineSegments.some((s) => s.date === today)) {
+      const base = new Date();
+      base.setHours(8, 30, 0, 0);
+      const demoBlocks = [
+        { appName: 'VS Code', category: 'Práce / Studium', mins: 55 },
+        { appName: 'YouTube', category: 'Zábava / Videa', mins: 18 },
+        { appName: 'GitHub', category: 'Práce / Studium', mins: 40 },
+        { appName: 'Discord', category: 'Komunikace', mins: 15 },
+        { appName: 'Figma', category: 'Práce / Studium', mins: 32 },
+        { appName: 'Steam', category: 'Hry', mins: 20 },
+      ];
+      let cursor = base.getTime();
+      for (const blk of demoBlocks) {
+        const end = cursor + blk.mins * 60000;
+        targetState.timelineSegments.push({
+          date: today,
+          startTs: cursor,
+          endTs: end,
+          appName: blk.appName,
+          category: blk.category,
+        });
+        cursor = end + 120000;
+      }
+    }
     if (persist) saveState(targetState);
     return targetState;
   }
@@ -117,40 +151,96 @@
   }
 
   function recordActivity(state, appName, isWebsite, seconds, windowTitle = '') {
+    const cleanName = normalizeAppName(appName);
     const date = toLocalDateStr();
+    const now = Date.now();
     const existing = state.activities.find(
-      (a) => a.date === date && a.app_name.toLowerCase() === appName.toLowerCase()
+      (a) => a.date === date && a.app_name.toLowerCase() === cleanName.toLowerCase()
     );
     if (existing) {
       existing.duration_seconds += seconds;
       existing.window_title = windowTitle || existing.window_title;
-      existing.updated_at = Date.now();
+      existing.updated_at = now;
     } else {
       state.activities.push({
         date,
-        app_name: appName,
-        raw_app: appName,
+        app_name: cleanName,
+        raw_app: cleanName,
         window_title: windowTitle,
         is_website: isWebsite ? 1 : 0,
         duration_seconds: seconds,
-        updated_at: Date.now(),
+        updated_at: now,
       });
     }
+
+    // Update timeline segments for today
+    if (!Array.isArray(state.timelineSegments)) state.timelineSegments = [];
+    const cat = getCategoryForApp(state, cleanName).category;
+    const lastSeg = state.timelineSegments[state.timelineSegments.length - 1];
+    if (lastSeg && lastSeg.date === date && lastSeg.appName === cleanName && now - lastSeg.endTs <= 12000) {
+      lastSeg.endTs = now;
+      lastSeg.category = cat;
+    } else {
+      state.timelineSegments.push({
+        date,
+        startTs: now - seconds * 1000,
+        endTs: now,
+        appName: cleanName,
+        category: cat,
+      });
+      // Keep only last 120 segments
+      if (state.timelineSegments.length > 120) {
+        state.timelineSegments = state.timelineSegments.slice(-120);
+      }
+    }
+
     saveState(state);
+  }
+
+  function getTodayTimeline(state) {
+    const today = toLocalDateStr();
+    return (state.timelineSegments || []).filter((s) => s.date === today);
+  }
+
+  function computeFocusScore(state, switchesLast3Min = 0) {
+    const acts = getDayActivities(state);
+    const totalSec = acts.reduce((s, a) => s + a.durationSeconds, 0);
+    const prodSec = acts.filter((a) => a.category === 'Práce / Studium').reduce((s, a) => s + a.durationSeconds, 0);
+    const prodRatio = totalSec > 0 ? prodSec / totalSec : 0.7;
+    const switchPenalty = Math.min(1, switchesLast3Min / 20);
+    const score = Math.max(0, Math.min(100, Math.round(prodRatio * 75 + (1 - switchPenalty) * 25)));
+
+    // Streak: consecutive days ending today (or yesterday) with >= 20 min productive time
+    const today = toLocalDateStr();
+    let streak = 0;
+    for (let i = 0; i < 30; i++) {
+      const dStr = shiftDate(today, -i);
+      const dayProd = getDayActivities(state, dStr)
+        .filter((a) => a.category === 'Práce / Studium')
+        .reduce((s, a) => s + a.durationSeconds, 0);
+      if (dayProd >= 1200) {
+        streak++;
+      } else if (i === 0) {
+        continue; // today might still be in progress
+      } else {
+        break;
+      }
+    }
+    return { score, streak };
   }
 
   function getDayActivities(state, dateStr = toLocalDateStr()) {
     return state.activities
       .filter((a) => a.date === dateStr)
       .map((a) => {
-        const cat = getCategoryForApp(state, a.app_name);
+        const cleanName = normalizeAppName(a.app_name);
         return {
-          appName: a.app_name,
+          appName: cleanName,
           windowTitle: a.window_title || '',
           isWebsite: Number(a.is_website) === 1,
           durationSeconds: Number(a.duration_seconds) || 0,
-          category: cat.category,
-          categorySource: cat.source || 'local',
+          category: getCategoryForApp(state, cleanName).category,
+          categorySource: getCategoryForApp(state, cleanName).source || 'local',
         };
       })
       .sort((a, b) => b.durationSeconds - a.durationSeconds);
@@ -264,6 +354,7 @@
 
   global.PulseStorage = {
     CATEGORIES,
+    normalizeAppName,
     toLocalDateStr,
     shiftDate,
     loadState,
@@ -272,6 +363,8 @@
     getCategoryForApp,
     setCategoryForApp,
     recordActivity,
+    getTodayTimeline,
+    computeFocusScore,
     getDayActivities,
     getCategoryBreakdown,
     getHistoryRange,

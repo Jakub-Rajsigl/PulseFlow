@@ -12,8 +12,9 @@
   </head>
   <body>
     <div class="app-shell">
-      <!-- Ambient Background Orbs -->
+      <!-- Ambient Background Orbs & Reactive Aura -->
       <div class="bg-orbs" aria-hidden="true">
+        <div id="aura-glow" class="aura-glow aura-focus"></div>
         <div class="orb orb-1"></div>
         <div class="orb orb-2"></div>
         <div class="orb orb-3"></div>
@@ -25,12 +26,15 @@
           <div class="brand-row">
             <div class="brand-left">
               <div class="brand-logo">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="2 12 6 12 9 4 15 20 18 12 22 12"></polyline>
+                <svg class="pulse-wave-svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline class="pulse-line" points="2 12 6 12 9 4 15 20 18 12 22 12"></polyline>
                 </svg>
               </div>
               <div>
-                <div class="brand-title">PulseFlow</div>
+                <div class="brand-title-row">
+                  <span class="brand-title">PulseFlow</span>
+                  <span id="brand-pulse-dot" class="pulse-dot-mini"></span>
+                </div>
                 <div class="brand-sub">School Zero-Node</div>
               </div>
             </div>
@@ -44,6 +48,17 @@
             <button class="nav-item" data-tab="history">📈 <span>Historie a statistiky</span></button>
             <button class="nav-item" data-tab="settings">⚙️ <span>Nastavení</span></button>
           </nav>
+        </div>
+
+        <!-- Focus Score & Streak Mini Card -->
+        <div id="focus-score-card" class="focus-score-mini">
+          <div class="focus-score-left">
+            <span class="focus-score-label">Focus Score</span>
+            <span id="focus-score-val" class="focus-score-val">88</span>
+          </div>
+          <div class="focus-score-right">
+            <span id="focus-streak-val" class="focus-streak-pill">🔥 3 dny</span>
+          </div>
         </div>
 
         <!-- Live Tracker / Manual Session Widget -->

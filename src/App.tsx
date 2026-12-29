@@ -1,11 +1,21 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Bell, Lock, X } from 'lucide-react';
+import { AlertTriangle, Bell, Lock, Settings as GearIcon, X } from 'lucide-react';
+import { AppearanceDrawer } from './components/AppearanceDrawer';
 import { Dashboard } from './components/Dashboard';
 import { FOCUS_PRESETS, FocusPreset, FocusTimer } from './components/FocusTimer';
 import { History } from './components/History';
 import { Limits } from './components/Limits';
+import { MiniWidget } from './components/MiniWidget';
 import { Settings } from './components/Settings';
 import { Sidebar } from './components/Sidebar';
+import {
+  applyAppearanceToRoot,
+  DEFAULT_APPEARANCE,
+  loadAppearanceStore,
+  ResolvedThemeKey,
+  saveAppearanceStore,
+} from './utils/appearance';
+import { SoftLockOverlay } from './components/SoftLockOverlay';
 import {
   AppCategoryEntry,
   AppSettings,
@@ -65,6 +75,10 @@ declare global {
 }
 
 export function App() {
+  if (typeof window !== 'undefined' && window.location.hash === '#widget') {
+    return <MiniWidget />;
+  }
+
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [data, setData] = useState<DashboardData | null>(null);
   const [appCategories, setAppCategories] = useState<AppCategoryEntry[]>([]);
@@ -72,6 +86,9 @@ export function App() {
   const [coachInsight, setCoachInsight] = useState<CoachInsight | null>(null);
   const [activeAlert, setActiveAlert] = useState<LimitAlertEvent | null>(null);
   const [flowGuardAlert, setFlowGuardAlert] = useState<FlowGuardAlert | null>(null);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [appearanceStore, setAppearanceStore] = useState(() => loadAppearanceStore());
+  const [resolvedTheme, setResolvedTheme] = useState<ResolvedThemeKey>('dark');
 
   const [focusPreset, setFocusPreset] = useState<FocusPreset>(FOCUS_PRESETS[0]);
   const [focusMode, setFocusMode] = useState<'work' | 'break'>('work');
@@ -140,19 +157,34 @@ export function App() {
     };
   }, [refreshAll]);
 
-  const theme = data?.settings.theme ?? 'dark';
+  const themeMode = data?.settings.themeMode ?? 'auto';
   useEffect(() => {
-    const root = document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
-  }, [theme]);
+    const applyThemeMode = () => {
+      const root = document.documentElement;
+      root.classList.remove('dark', 'warm');
+      let resolved: ResolvedThemeKey = 'dark';
+      if (themeMode === 'auto') {
+        const h = new Date().getHours();
+        if (h >= 6 && h < 15) resolved = 'light';
+        else if (h >= 15 && h < 20) resolved = 'warm';
+        else resolved = 'dark';
+      } else {
+        resolved = themeMode;
+      }
+      setResolvedTheme(resolved);
+      if (resolved === 'dark') root.classList.add('dark');
+      else if (resolved === 'warm') root.classList.add('dark', 'warm');
+      applyAppearanceToRoot(appearanceStore[resolved], resolved === 'light');
+    };
+    applyThemeMode();
+    const id = setInterval(applyThemeMode, 60000);
+    return () => clearInterval(id);
+  }, [themeMode, appearanceStore]);
 
-  const handleToggleTheme = async () => {
-    const next = theme === 'dark' ? 'light' : 'dark';
-    const updated = await window.electronAPI.updateSettings({ theme: next });
+  const handleCycleThemeMode = async () => {
+    const order: Array<AppSettings['themeMode']> = ['auto', 'dark', 'warm', 'light'];
+    const next = order[(order.indexOf(themeMode) + 1) % order.length];
+    const updated = await window.electronAPI.updateSettings({ themeMode: next });
     setData((prev) => (prev ? { ...prev, settings: updated } : prev));
   };
 
@@ -202,7 +234,7 @@ export function App() {
     : null;
 
   return (
-    <div className="relative h-screen flex overflow-hidden bg-[#f4f6fb] dark:bg-[#060913] text-slate-900 dark:text-slate-100 transition-colors duration-300">
+    <div className="relative h-screen flex overflow-hidden pf-app-bg transition-colors duration-300">
       <div className="pointer-events-none fixed inset-0 overflow-hidden z-0">
         <div className="animate-float-slow absolute -top-28 -left-24 w-[28rem] h-[28rem] rounded-full bg-blue-600/20 dark:bg-blue-600/20 blur-3xl" />
         <div
@@ -219,14 +251,24 @@ export function App() {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         status={data.status}
-        theme={theme}
-        onToggleTheme={() => void handleToggleTheme()}
+        themeMode={themeMode}
+        onCycleThemeMode={() => void handleCycleThemeMode()}
+        onOpenAppearance={() => setAppearanceOpen((o) => !o)}
         onTogglePause={() => void handleTogglePause()}
         focusBadge={focusBadge}
+        contextScore={data.contextScore}
+        flowStreak={data.flowStreak}
       />
 
       <main className="relative z-10 flex-1 overflow-y-auto p-6 lg:p-8">
-        <div className="max-w-6xl mx-auto space-y-5">
+        <button
+          onClick={() => setAppearanceOpen((o) => !o)}
+          title="Přizpůsobit vzhled (barvy, písmo, zaoblení, sklo)"
+          className="fixed top-5 right-6 z-30 p-2.5 rounded-xl glass-card hover:scale-105 active:scale-95 transition-all"
+        >
+          <GearIcon className="w-4 h-4 text-sky-400" />
+        </button>
+        <div className="max-w-6xl mx-auto pf-main-stack">
           {activeAlert && (
             <div
               className={`animate-slide-down rounded-2xl border backdrop-blur-xl p-4 flex items-center justify-between gap-4 ${
@@ -321,6 +363,9 @@ export function App() {
                 hasApiKey={Boolean(data.settings.geminiApiKey)}
                 privacyHideWindowTitles={data.settings.privacyHideWindowTitles}
                 yesterday={data.yesterday}
+                contextScore={data.contextScore}
+                timeline={data.timeline}
+                localInsights={data.localInsights}
                 onGenerateAiSummary={() => void handleGenerateSummary()}
                 onCoachAction={handleCoachAction}
                 onQuickChangeCategory={async (appName, category) => {
@@ -409,6 +454,41 @@ export function App() {
           </div>
         </div>
       </main>
+
+      {/* Live Appearance Customizer Drawer */}
+      <AppearanceDrawer
+        isOpen={appearanceOpen}
+        resolvedTheme={resolvedTheme}
+        config={appearanceStore[resolvedTheme]}
+        defaultConfig={DEFAULT_APPEARANCE[resolvedTheme]}
+        onChange={(nextCfg) => {
+          const nextStore = { ...appearanceStore, [resolvedTheme]: nextCfg };
+          setAppearanceStore(nextStore);
+          saveAppearanceStore(nextStore);
+        }}
+        onReset={() => {
+          const nextStore = { ...appearanceStore, [resolvedTheme]: { ...DEFAULT_APPEARANCE[resolvedTheme] } };
+          setAppearanceStore(nextStore);
+          saveAppearanceStore(nextStore);
+        }}
+        onClose={() => setAppearanceOpen(false)}
+      />
+
+      {/* Soft Lock Breathing Overlay when daily limit reaches 100% */}
+      {activeAlert && activeAlert.level === '100' && (
+        <SoftLockOverlay
+          alert={activeAlert}
+          onSnooze={async () => {
+            await window.electronAPI.snoozeLimit(activeAlert.ruleId, 15);
+            setActiveAlert(null);
+          }}
+          onTakeBreak={() => {
+            setActiveAlert(null);
+            startFocusMinutes(5, 'break');
+          }}
+          onDismiss={() => setActiveAlert(null)}
+        />
+      )}
     </div>
   );
 }

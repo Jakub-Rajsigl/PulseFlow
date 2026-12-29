@@ -22,7 +22,10 @@ import {
   Category,
   CategoryBreakdownItem,
   CoachInsight,
+  ContextScoreResult,
   LimitRule,
+  LocalInsightsResult,
+  TimelineSegment,
   TrackerStatus,
 } from '../types';
 import {
@@ -44,6 +47,9 @@ interface DashboardProps {
   hasApiKey: boolean;
   privacyHideWindowTitles: boolean;
   yesterday: { totalSeconds: number; productiveSeconds: number };
+  contextScore: ContextScoreResult;
+  timeline: TimelineSegment[];
+  localInsights: LocalInsightsResult;
   onGenerateAiSummary: () => void;
   onCoachAction: (insight: CoachInsight) => void;
   onQuickChangeCategory: (appName: string, category: Category) => Promise<void>;
@@ -62,6 +68,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
   hasApiKey,
   privacyHideWindowTitles,
   yesterday,
+  contextScore,
+  timeline,
+  localInsights,
   onGenerateAiSummary,
   onCoachAction,
   onQuickChangeCategory,
@@ -73,12 +82,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [editingLimitApp, setEditingLimitApp] = useState<string | null>(null);
   const [quickLimitMin, setQuickLimitMin] = useState(30);
   const [suggestingApp, setSuggestingApp] = useState<string | null>(null);
+  const [hoveredSeg, setHoveredSeg] = useState<TimelineSegment | null>(null);
 
   const totalSeconds = activities.reduce((sum, a) => sum + a.durationSeconds, 0);
   const productiveSeconds = breakdown.find((b) => b.category === 'Práce / Studium')?.durationSeconds ?? 0;
   const productivePct = totalSeconds > 0 ? Math.round((productiveSeconds / totalSeconds) * 100) : 0;
   const activeLimitsCount = limits.filter((l) => l.enabled).length;
-  const switches = status?.switchesLast3Min ?? 0;
 
   const yestProdPct =
     yesterday.totalSeconds > 0 ? Math.round((yesterday.productiveSeconds / yesterday.totalSeconds) * 100) : 0;
@@ -104,9 +113,24 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const coachMode = aiLoading ? 'loading' : coachInsight?.mode ?? (hasApiKey ? 'ai' : 'offline');
 
+  const totalTimelineMs = timeline.reduce((s, seg) => s + Math.max(1000, seg.endTs - seg.startTs), 0);
+  const fmtClock = (ts: number) => new Date(ts).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
+
+  const auraBg =
+    status?.isPaused
+      ? 'bg-violet-500/15'
+      : contextScore.tempoState === 'fragmented'
+        ? 'bg-amber-500/20'
+        : 'bg-sky-500/20';
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="relative space-y-6">
+      {/* Reactive PulseFlow Aura behind main header */}
+      <div
+        className={`pointer-events-none absolute -top-10 left-0 w-96 h-40 rounded-full blur-3xl transition-colors duration-1000 ${auraBg}`}
+      />
+
+      <div className="relative flex flex-wrap items-end justify-between gap-4">
         <div>
           <span className="text-xs font-bold uppercase tracking-widest brand-gradient-text">
             {todayFormatted}
@@ -183,14 +207,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
         <div className="relative overflow-hidden glass-card-hover rounded-2xl p-4 animate-card-3">
           <div
             className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${
-              switches > 15 ? 'from-rose-500 to-orange-500' : 'from-amber-400 to-orange-500'
+              contextScore.tempoState === 'fragmented'
+                ? 'from-rose-500 to-orange-500'
+                : 'from-amber-400 to-orange-500'
             }`}
           />
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium mb-2.5 pt-1">
-            <span>Frekvence přepínání</span>
+            <span>Context Switching Score</span>
             <div
               className={`w-9 h-9 rounded-xl flex items-center justify-center ring-1 ${
-                switches > 15
+                contextScore.tempoState === 'fragmented'
                   ? 'bg-rose-500/20 text-rose-500 ring-rose-500/20'
                   : 'bg-amber-500/20 text-amber-500 ring-amber-500/20'
               }`}
@@ -198,9 +224,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <Zap className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-2xl font-extrabold tracking-tight">{switches}× / 3 min</div>
+          <div className="flex items-baseline gap-2">
+            <span className="text-2xl font-extrabold tracking-tight tabular-nums">{contextScore.focusScore}/100</span>
+            <span className="text-xs text-slate-400 tabular-nums">({contextScore.switchesPerHour} přep./hod)</span>
+          </div>
           <div className="text-xs text-slate-400 mt-1">
-            {switches > 15 ? 'Vysoká roztěkanost – čas na pauzu' : 'Stabilní soustředění'}
+            {contextScore.tempoState === 'fragmented'
+              ? 'Roztěkané tempo – zkus blok soustředění'
+              : contextScore.tempoState === 'deep_flow'
+                ? 'Hluboké flow bez rušení'
+                : 'Stabilní pracovní tempo'}
           </div>
         </div>
 
@@ -215,6 +248,49 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <div className="text-2xl font-extrabold tracking-tight">{activeLimitsCount}</div>
           <div className="text-xs text-slate-400 mt-1">Flow Guard aktivní</div>
         </div>
+      </div>
+
+      {/* Timeline Heatmap ("Příběh dne") */}
+      <div className="glass-card rounded-2xl p-4 animate-card-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+          <div className="flex items-center gap-2">
+            <h3 className="font-semibold text-sm">Příběh dne (Časová osa)</h3>
+            {hoveredSeg && (
+              <span className="text-xs px-2.5 py-0.5 rounded-lg bg-slate-800/80 text-sky-300 border border-white/10">
+                {fmtClock(hoveredSeg.startTs)}–{fmtClock(hoveredSeg.endTs)} • <strong>{hoveredSeg.appName}</strong> ({hoveredSeg.category})
+              </span>
+            )}
+          </div>
+          <span className="text-[11px] text-slate-400">
+            Modrá = Práce • Oranžová = Zábava • Fialová = Ostatní
+          </span>
+        </div>
+
+        {timeline.length === 0 ? (
+          <div className="text-xs text-slate-400 py-2">Zatím se sbírají dnešní bloky aktivity…</div>
+        ) : (
+          <div className="flex items-stretch gap-0.5 h-5 w-full rounded-xl p-0.5 bg-slate-200/60 dark:bg-slate-950/70 border border-slate-200/60 dark:border-white/[0.06] overflow-hidden">
+            {timeline.map((seg, idx) => {
+              const durMs = Math.max(1000, seg.endTs - seg.startTs);
+              const grow = Math.max(1, Math.round((durMs / Math.max(1, totalTimelineMs)) * 1000));
+              const color =
+                seg.kind === 'deep_work'
+                  ? '#0ea5e9'
+                  : seg.kind === 'distraction'
+                    ? '#f59e0b'
+                    : '#8b5cf6';
+              return (
+                <div
+                  key={`${seg.startTs}-${idx}`}
+                  onMouseEnter={() => setHoveredSeg(seg)}
+                  onMouseLeave={() => setHoveredSeg(null)}
+                  className="h-full rounded-md min-w-[4px] cursor-pointer transition-transform duration-150 hover:scale-y-125 hover:brightness-110"
+                  style={{ flex: `${grow} 1 0%`, backgroundColor: color }}
+                />
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Main Grid: Donut Chart + Top Apps */}
@@ -446,6 +522,22 @@ export const Dashboard: React.FC<DashboardProps> = ({
               })}
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Local Insights (100% offline) */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 animate-card-4">
+        <div className="glass-card rounded-2xl p-4">
+          <div className="text-xs text-slate-400 mb-1">Nejlepší okno pro soustředění</div>
+          <div className="text-base font-bold text-sky-400">{localInsights.bestFocusWindow}</div>
+        </div>
+        <div className="glass-card rounded-2xl p-4">
+          <div className="text-xs text-slate-400 mb-1">Nejčastější spouštěč rozptýlení</div>
+          <div className="text-base font-bold text-amber-400">{localInsights.topDistractionTrigger}</div>
+        </div>
+        <div className="glass-card rounded-2xl p-4">
+          <div className="text-xs text-slate-400 mb-1">Bloky hluboké práce (15m+)</div>
+          <div className="text-base font-bold text-emerald-400">{localInsights.deepWorkBlocksCount}</div>
         </div>
       </div>
 

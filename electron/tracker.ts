@@ -21,6 +21,7 @@ export interface TrackerStatus {
   idleSeconds: number;
   currentActivity: ActiveWindowInfo | null;
   switchesLast3Min: number;
+  switchesLastHour: number;
 }
 
 const BROWSER_PROCESSES = new Set([
@@ -262,6 +263,7 @@ export class ActivityTracker {
   private lastAppCategory: Category | null = null;
   private lastAppStartTs = Date.now();
   private switchTimestamps: number[] = [];
+  private switchTimestampsHour: number[] = [];
   private shortDistractionVisits: Array<{ ts: number; appName: string }> = [];
   private flowGuardSnoozedUntil = 0;
   private lastDistractionAlert = 0;
@@ -321,12 +323,14 @@ export class ActivityTracker {
   getStatus(): TrackerStatus {
     const now = Date.now();
     this.switchTimestamps = this.switchTimestamps.filter((t) => now - t <= 3 * 60 * 1000);
+    this.switchTimestampsHour = this.switchTimestampsHour.filter((t) => now - t <= 60 * 60 * 1000);
     return {
       isPaused: this.isPaused,
       isAfk: this.isAfk,
       idleSeconds: powerMonitor.getSystemIdleTime(),
       currentActivity: this.currentActivity,
       switchesLast3Min: this.switchTimestamps.length,
+      switchesLastHour: this.switchTimestampsHour.length,
     };
   }
 
@@ -398,6 +402,7 @@ export class ActivityTracker {
     const now = Date.now();
     if (this.lastAppName && this.lastAppName !== appName) {
       this.switchTimestamps.push(now);
+      this.switchTimestampsHour.push(now);
 
       // Check if previous app was a short visit (< 2 min) to a distracting category
       const visitDurationMs = now - this.lastAppStartTs;
@@ -409,8 +414,9 @@ export class ActivityTracker {
     this.lastAppName = appName;
     this.lastAppCategory = category;
 
-    // Keep only last 3 minutes for switches, 10 minutes for short distracting visits
+    // Keep only last 3 minutes for switches, 60 minutes for hourly score, 10 minutes for short visits
     this.switchTimestamps = this.switchTimestamps.filter((t) => now - t <= 3 * 60 * 1000);
+    this.switchTimestampsHour = this.switchTimestampsHour.filter((t) => now - t <= 60 * 60 * 1000);
     this.shortDistractionVisits = this.shortDistractionVisits.filter((v) => now - v.ts <= 10 * 60 * 1000);
 
     const settings = this.db.getSettings();
@@ -486,6 +492,7 @@ export class ActivityTracker {
     };
 
     this.db.recordActivity(appName, raw.processName, raw.title, isWebsite, this.POLL_SECONDS);
+    this.db.recordTimelineTick(appName, category, this.POLL_SECONDS);
     this.checkDistraction(appName, category);
     this.limitMonitor.checkLimits(appName, category);
     this.emitStatus();

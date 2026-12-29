@@ -4,8 +4,30 @@
 
 @layer base {
   body {
-    @apply font-sans;
+    font-family: var(--pf-font, Inter, 'Segoe UI', system-ui, sans-serif);
+    color: var(--pf-text, #f1f5f9);
+    background-color: var(--pf-bg, #060913);
   }
+}
+
+.pf-app-bg {
+  background-color: var(--pf-bg, #060913);
+  color: var(--pf-text, #f1f5f9);
+}
+
+.pf-main-stack > * + * {
+  margin-top: var(--pf-gap, 1.25rem);
+}
+
+/* Warm Afternoon Theme Override */
+html.warm body {
+  background-color: #120e0b;
+  color: #f5efe6;
+}
+
+html.warm .glass-card {
+  background-color: rgba(28, 21, 16, 0.82);
+  border-color: rgba(245, 158, 11, 0.16);
 }
 
 @keyframes fadeSlideUp {
@@ -39,6 +61,43 @@
   }
 }
 
+@keyframes pulseWaveCalm {
+  0%, 100% {
+    stroke-dashoffset: 0;
+    opacity: 0.95;
+  }
+  50% {
+    stroke-dashoffset: 18;
+    opacity: 0.65;
+  }
+}
+
+@keyframes pulseWaveFast {
+  0%, 100% {
+    stroke-dashoffset: 0;
+    transform: scaleY(1);
+  }
+  50% {
+    stroke-dashoffset: 28;
+    transform: scaleY(1.12);
+  }
+}
+
+@keyframes breathCycle {
+  0%, 100% {
+    transform: scale(0.85);
+    opacity: 0.7;
+  }
+  33% {
+    transform: scale(1.18);
+    opacity: 1;
+  }
+  66% {
+    transform: scale(1.18);
+    opacity: 0.95;
+  }
+}
+
 @layer utilities {
   .animate-page-enter {
     animation: fadeSlideUp 0.36s cubic-bezier(0.16, 1, 0.3, 1) both;
@@ -68,20 +127,62 @@
     animation: floatSlow 14s ease-in-out infinite;
   }
 
+  .pulse-wave-calm {
+    stroke-dasharray: 48;
+    animation: pulseWaveCalm 3.4s ease-in-out infinite;
+  }
+
+  .pulse-wave-fast {
+    stroke-dasharray: 48;
+    animation: pulseWaveFast 1.3s ease-in-out infinite;
+  }
+
+  .animate-breath {
+    animation: breathCycle 12s ease-in-out infinite;
+  }
+
   .glass-card {
-    @apply backdrop-blur-2xl bg-white/85 dark:bg-[#0d1324]/75 border border-slate-200/80 dark:border-white/[0.08] shadow-sm shadow-slate-200/60 dark:shadow-black/40 transition-all duration-300;
+    background-color: var(--pf-surface, rgba(13, 19, 36, 0.78));
+    backdrop-filter: blur(var(--pf-glass-blur, 20px));
+    border: 1px solid var(--pf-border-color, rgba(255, 255, 255, 0.08));
+    border-radius: var(--pf-radius, 16px);
+    box-shadow: var(--pf-shadow, 0 12px 32px rgba(0, 0, 0, 0.35));
+    transition: all 0.25s ease;
   }
 
   .glass-card-hover {
-    @apply glass-card hover:-translate-y-0.5 hover:shadow-xl hover:shadow-blue-500/10 hover:border-blue-400/40 dark:hover:border-sky-400/30;
+    @apply glass-card hover:-translate-y-0.5;
+  }
+  .glass-card-hover:hover {
+    border-color: rgba(var(--pf-accent-rgb, 37, 99, 235), 0.45);
+    box-shadow: 0 14px 34px rgba(var(--pf-accent-rgb, 37, 99, 235), 0.14);
   }
 
   .brand-gradient-text {
-    @apply bg-gradient-to-r from-blue-500 via-sky-400 to-cyan-400 bg-clip-text text-transparent;
+    background: linear-gradient(90deg, var(--pf-accent, #2563eb), #38bdf8);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
   }
 
   .brand-gradient-btn {
-    @apply bg-gradient-to-r from-blue-600 via-sky-500 to-cyan-500 hover:from-blue-500 hover:via-sky-400 hover:to-cyan-400 text-white shadow-lg shadow-blue-500/25 active:scale-95 transition-all duration-200;
+    background: linear-gradient(90deg, var(--pf-accent, #2563eb), rgba(var(--pf-accent-rgb, 37, 99, 235), 0.85));
+    color: #fff;
+    border-radius: calc(var(--pf-radius, 16px) * 0.75);
+    box-shadow: 0 8px 20px rgba(var(--pf-accent-rgb, 37, 99, 235), 0.28);
+    @apply active:scale-95 transition-all duration-200;
+  }
+  .brand-gradient-btn:hover {
+    filter: brightness(1.1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-slow,
+  .pulse-wave-calm,
+  .pulse-wave-fast,
+  .animate-breath,
+  .animate-page-enter {
+    animation: none !important;
   }
 }
 

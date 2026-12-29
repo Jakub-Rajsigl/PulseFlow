@@ -161,11 +161,51 @@
     });
   }
 
+  function renderTimelineStrip(container, segments) {
+    if (!container) return;
+    if (!segments || !segments.length) {
+      container.innerHTML = '<div style="font-size:12px;color:var(--text-muted);">Zatím žádné dnešní bloky na časové ose.</div>';
+      return;
+    }
+
+    const totalMs = segments.reduce((s, seg) => s + Math.max(1000, seg.endTs - seg.startTs), 0);
+    const fmtTime = (ts) => new Date(ts).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
+
+    const blocks = segments.map((seg) => {
+      const durMs = Math.max(1000, seg.endTs - seg.startTs);
+      const flexGrow = Math.max(1, Math.round((durMs / totalMs) * 1000));
+      const color = CATEGORY_COLORS[seg.category] || '#8b5cf6';
+      const range = `${fmtTime(seg.startTs)} – ${fmtTime(seg.endTs)}`;
+      return `<div class="timeline-seg" style="flex:${flexGrow} 1 0%;background:${color};"
+        data-range="${range}" data-app="${seg.appName}" data-cat="${seg.category}"></div>`;
+    });
+
+    container.innerHTML = `
+      <div class="timeline-strip">${blocks.join('')}</div>
+      <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-muted);margin-top:6px;">
+        <span>${fmtTime(segments[0].startTs)}</span>
+        <span>Najeďte na blok pro detail</span>
+        <span>${fmtTime(segments[segments.length - 1].endTs)}</span>
+      </div>
+    `;
+
+    container.querySelectorAll('.timeline-seg').forEach((el) => {
+      el.addEventListener('mousemove', (e) => {
+        showTooltip(
+          e,
+          `<strong>${el.getAttribute('data-app')}</strong><br>${el.getAttribute('data-range')} • ${el.getAttribute('data-cat')}`
+        );
+      });
+      el.addEventListener('mouseleave', hideTooltip);
+    });
+  }
+
   global.PulseCharts = {
     CATEGORY_COLORS,
     formatDuration,
     formatDurationCompact,
     renderDonut,
     renderBarChart,
+    renderTimelineStrip,
   };
 })(window);

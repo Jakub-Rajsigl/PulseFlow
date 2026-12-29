@@ -2,6 +2,7 @@ import { app } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import initSqlJs, { Database as SqlJsDatabase } from 'sql.js';
+import { classifySegmentKind, TimelineSegment } from './analytics';
 
 export const CATEGORIES = [
   'Práce / Studium',
@@ -52,6 +53,8 @@ export interface AppSettings {
   afkTimeoutMinutes: number;
   autoLaunch: boolean;
   theme: 'dark' | 'light';
+  themeMode: 'auto' | 'dark' | 'warm' | 'light';
+  miniWidgetEnabled: boolean;
   distractionAlerts: boolean;
 }
 
@@ -154,6 +157,17 @@ export class TrackerDatabase {
         summary TEXT NOT NULL,
         created_at INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS timeline_segments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        date TEXT NOT NULL,
+        start_ts INTEGER NOT NULL,
+        end_ts INTEGER NOT NULL,
+        app_name TEXT NOT NULL,
+        category TEXT NOT NULL,
+        kind TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_timeline_date ON timeline_segments(date);
     `);
   }
 
@@ -164,6 +178,8 @@ export class TrackerDatabase {
       afkTimeoutMinutes: '5',
       autoLaunch: 'false',
       theme: 'dark',
+      themeMode: 'auto',
+      miniWidgetEnabled: 'true',
       distractionAlerts: 'true',
     };
     const stmt = this.db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
@@ -214,6 +230,63 @@ export class TrackerDatabase {
       [date, appName, rawApp, windowTitle, isWebsite ? 1 : 0, seconds, now]
     );
     this.scheduleSave();
+  }
+
+  recordTimelineTick(appName: string, category: Category, seconds: number): void {
+    const date = getLocalDateString();
+    const now = Date.now();
+    const kind = classifySegmentKind(category);
+
+    const stmt = this.db.prepare(
+      'SELECT id, app_name, end_ts FROM timeline_segments WHERE date = ? ORDER BY id DESC LIMIT 1'
+    );
+    stmt.bind([date]);
+    let lastId: number | null = null;
+    let lastApp = '';
+    let lastEnd = 0;
+    if (stmt.step()) {
+      const r = stmt.getAsObject();
+      lastId = Number(r.id);
+      lastApp = String(r.app_name);
+      lastEnd = Number(r.end_ts);
+    }
+    stmt.free();
+
+    if (lastId !== null && lastApp === appName && now - lastEnd <= 12000) {
+      this.db.run('UPDATE timeline_segments SET end_ts = ?, category = ?, kind = ? WHERE id = ?', [
+        now,
+        category,
+        kind,
+        lastId,
+      ]);
+    } else {
+      this.db.run(
+        'INSERT INTO timeline_segments (date, start_ts, end_ts, app_name, category, kind) VALUES (?, ?, ?, ?, ?, ?)',
+        [date, now - seconds * 1000, now, appName, category, kind]
+      );
+    }
+    this.scheduleSave();
+  }
+
+  getTodayTimeline(date = getLocalDateString()): TimelineSegment[] {
+    const stmt = this.db.prepare(
+      'SELECT date, start_ts, end_ts, app_name, category, kind FROM timeline_segments WHERE date = ? ORDER BY id ASC LIMIT 200'
+    );
+    stmt.bind([date]);
+    const list: TimelineSegment[] = [];
+    while (stmt.step()) {
+      const r = stmt.getAsObject();
+      list.push({
+        date: String(r.date),
+        startTs: Number(r.start_ts),
+        endTs: Number(r.end_ts),
+        appName: String(r.app_name),
+        category: String(r.category),
+        kind: r.kind as TimelineSegment['kind'],
+      });
+    }
+    stmt.free();
+    return list;
   }
 
   getCategory(appName: string): { category: Category; source: 'local' | 'ai' | 'manual' } | null {
@@ -592,12 +665,15 @@ export class TrackerDatabase {
       map[String(row.key)] = String(row.value);
     }
     stmt.free();
+    const themeMode = (map.themeMode as AppSettings['themeMode']) || (map.theme === 'light' ? 'light' : 'auto');
     return {
       geminiApiKey: map.geminiApiKey ?? '',
       privacyHideWindowTitles: map.privacyHideWindowTitles !== 'false',
       afkTimeoutMinutes: Math.max(1, Number(map.afkTimeoutMinutes ?? '5')),
       autoLaunch: map.autoLaunch === 'true',
       theme: map.theme === 'light' ? 'light' : 'dark',
+      themeMode: ['auto', 'dark', 'warm', 'light'].includes(themeMode) ? themeMode : 'auto',
+      miniWidgetEnabled: map.miniWidgetEnabled !== 'false',
       distractionAlerts: map.distractionAlerts !== 'false',
     };
   }

@@ -59,9 +59,79 @@ body {
   animation: floatSlow 14s ease-in-out infinite;
 }
 
-.orb-1 { top: -110px; left: -90px; width: 420px; height: 420px; background: rgba(37, 99, 235, 0.18); }
-.orb-2 { bottom: -40px; right: 40px; width: 440px; height: 440px; background: rgba(14, 165, 233, 0.14); animation-delay: -5s; }
-.orb-3 { top: 32%; left: 48%; width: 320px; height: 320px; background: rgba(6, 182, 212, 0.12); animation-delay: -9s; }
+.orb-1 { top: -110px; left: -90px; width: 420px; height: 420px; background: rgba(37, 99, 235, 0.14); }
+.orb-2 { bottom: -40px; right: 40px; width: 440px; height: 440px; background: rgba(14, 165, 233, 0.12); animation-delay: -5s; }
+.orb-3 { top: 32%; left: 48%; width: 320px; height: 320px; background: rgba(6, 182, 212, 0.1); animation-delay: -9s; }
+
+/* Reactive PulseFlow Aura */
+.aura-glow {
+  position: absolute;
+  top: -140px;
+  left: 160px;
+  width: 680px;
+  height: 360px;
+  border-radius: 9999px;
+  filter: blur(85px);
+  opacity: 0.9;
+  transition: background 0.9s ease, opacity 0.9s ease;
+}
+.aura-focus {
+  background: radial-gradient(circle, rgba(14, 165, 233, 0.28) 0%, rgba(37, 99, 235, 0.12) 55%, transparent 75%);
+}
+.aura-warn {
+  background: radial-gradient(circle, rgba(245, 158, 11, 0.26) 0%, rgba(249, 115, 22, 0.12) 55%, transparent 75%);
+}
+.aura-paused {
+  background: radial-gradient(circle, rgba(139, 92, 246, 0.18) 0%, rgba(100, 116, 139, 0.12) 55%, transparent 75%);
+}
+
+.brand-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pulse-dot-mini {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #0ea5e9;
+  box-shadow: 0 0 8px rgba(14, 165, 233, 0.8);
+  animation: pulseGlow 2.2s ease-in-out infinite;
+}
+.pulse-dot-mini.warn {
+  background: #f59e0b;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.8);
+}
+.pulse-dot-mini.paused {
+  background: #8b5cf6;
+  box-shadow: none;
+  animation: none;
+}
+
+.pulse-line {
+  stroke-dasharray: 48;
+  animation: waveDraw 3.2s ease-in-out infinite;
+}
+
+@keyframes pulseGlow {
+  0%, 100% { transform: scale(1); opacity: 0.9; }
+  50% { transform: scale(1.35); opacity: 0.45; }
+}
+
+@keyframes waveDraw {
+  0%, 100% { stroke-dashoffset: 0; }
+  50% { stroke-dashoffset: 16; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orb, .pulse-dot-mini, .pulse-line, .animate-page {
+    animation: none !important;
+  }
+  .aura-glow {
+    transition: none !important;
+  }
+}
 
 @keyframes floatSlow {
   0%, 100% { transform: translate(0, 0) scale(1); }
@@ -190,6 +260,55 @@ body {
   padding: 2px 7px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.22);
+}
+
+/* Focus Score Mini Card */
+.focus-score-mini {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--card-inner);
+  margin-bottom: 10px;
+}
+.focus-score-left { display: flex; flex-direction: column; }
+.focus-score-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-muted); }
+.focus-score-val { font-size: 20px; font-weight: 800; color: #38bdf8; font-variant-numeric: tabular-nums; }
+.focus-streak-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(14, 165, 233, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  color: #38bdf8;
+}
+
+/* Timeline Strip */
+.timeline-strip {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 18px;
+  width: 100%;
+  border-radius: 10px;
+  padding: 2px;
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.timeline-seg {
+  height: 100%;
+  border-radius: 6px;
+  min-width: 6px;
+  cursor: pointer;
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+.timeline-seg:hover {
+  transform: scaleY(1.18);
+  filter: brightness(1.2);
 }
 
 /* Status Card */
